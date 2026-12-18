@@ -1,0 +1,65 @@
+name: Build Windows ElyBy N2830
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      RUSTC_BOOTSTRAP: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Build workspace
+        shell: pwsh
+        run: cargo build --release --workspace
+
+      - name: Build launcher
+        shell: pwsh
+        run: cargo build --release --manifest-path launcher/Cargo.toml
+
+      - name: Collect distribution
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force dist/Horizon-ElyBy-N2830 | Out-Null
+
+          Get-ChildItem target/release, launcher/target/release -Directory -ErrorAction SilentlyContinue |
+            ForEach-Object {
+              Get-ChildItem $_.FullName -File -Filter *.exe -ErrorAction SilentlyContinue |
+                Copy-Item -Destination dist/Horizon-ElyBy-N2830 -Force
+              Get-ChildItem $_.FullName -File -Filter *.dll -ErrorAction SilentlyContinue |
+                Copy-Item -Destination dist/Horizon-ElyBy-N2830 -Force
+            }
+
+          Get-ChildItem target/release -File -Filter *.exe -ErrorAction SilentlyContinue |
+            Copy-Item -Destination dist/Horizon-ElyBy-N2830 -Force
+          Get-ChildItem target/release -File -Filter *.dll -ErrorAction SilentlyContinue |
+            Copy-Item -Destination dist/Horizon-ElyBy-N2830 -Force
+          Get-ChildItem launcher/target/release -File -Filter *.exe -ErrorAction SilentlyContinue |
+            Copy-Item -Destination dist/Horizon-ElyBy-N2830 -Force
+          Get-ChildItem launcher/target/release -File -Filter *.dll -ErrorAction SilentlyContinue |
+            Copy-Item -Destination dist/Horizon-ElyBy-N2830 -Force
+
+          Copy-Item HUONG_DAN_SU_DUNG.txt dist/Horizon-ElyBy-N2830/
+          if (-not (Get-ChildItem dist/Horizon-ElyBy-N2830 -Filter *.exe)) {
+            throw "No executable files were produced"
+          }
+          Compress-Archive -Path dist/Horizon-ElyBy-N2830/* -DestinationPath Horizon-0.2.110-ElyBy-Windows-N2830.zip -Force
+
+      - name: Upload Windows package
+        uses: actions/upload-artifact@v4
+        with:
+          name: Horizon-0.2.110-ElyBy-Windows-N2830
+          path: |
+            dist/Horizon-ElyBy-N2830
+            Horizon-0.2.110-ElyBy-Windows-N2830.zip
