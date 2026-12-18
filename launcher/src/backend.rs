@@ -3373,6 +3373,14 @@ pub fn client_command(tag: &str) -> Command {
 /// The game's program: on macOS the one inside the version's Horizon.app, so the Dock and Cmd+Tab
 /// show Horizon's name and icon (game_app.rs); the bare binary elsewhere, or if that fails.
 pub(crate) fn client_program(tag: &str) -> PathBuf {
+    if let Ok(launcher) = std::env::current_exe() {
+        if let Some(dir) = launcher.parent() {
+            let sibling = dir.join(CLIENT);
+            if sibling.is_file() {
+                return sibling;
+            }
+        }
+    }
     let dir = version_dir(tag);
     #[cfg(target_os = "macos")]
     match crate::game_app::ensure(&dir) {

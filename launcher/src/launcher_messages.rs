@@ -692,6 +692,22 @@ impl Launcher {
                 changed = true;
             }
         }
+        if let Some(sign_in) = &self.elyby_sign_in {
+            let state = sign_in.state();
+            if self.elyby_sign_in_state.as_ref() != Some(&state) {
+                if let account::elyby::ElyBySignInState::Done(Ok(ref account)) = state {
+                    self.auth_busy.remove(&account.uuid);
+                    self.accounts = Accounts::load();
+                    self.load_profile_heads();
+                    self.load_auth_statuses(false);
+                    self.owner = Some(true);
+                    self.owner_screen_open = false;
+                    self.client_error = None;
+                }
+                self.elyby_sign_in_state = Some(state);
+                changed = true;
+            }
+        }
         if self
             .checked
             .is_some_and(|at| at.elapsed() > backend::CHECK_EVERY)

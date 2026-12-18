@@ -190,6 +190,60 @@ impl Launcher {
                     .child(note),
             )
             .children(button)
+            .child(
+                keyboard(
+                    div()
+                        .id("glass-sign-in-elyby")
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .h(px(48.))
+                        .w_full()
+                        .mt(px(12.))
+                        .rounded(px(radius::ROW))
+                        .bg(gpui::white())
+                        .when(ui::light(), |d| d.border_1().border_color(ui::white(0.15)))
+                        .cursor_pointer()
+                        .hover(|s| s.opacity(0.9))
+                        .font_family(horizon_theme::glass::FONT)
+                        .text_size(px(15.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(gpui::rgb(0x100a1f))
+                        .child(tr("Đăng nhập Ely.by")),
+                    &t,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.start_elyby_sign_in();
+                    cx.notify();
+                })),
+            )
+            .child(
+                keyboard(
+                    div()
+                        .id("glass-choose-elyby-jar")
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .h(px(48.))
+                        .w_full()
+                        .mt(px(12.))
+                        .rounded(px(radius::ROW))
+                        .bg(gpui::white())
+                        .when(ui::light(), |d| d.border_1().border_color(ui::white(0.15)))
+                        .cursor_pointer()
+                        .hover(|s| s.opacity(0.9))
+                        .font_family(horizon_theme::glass::FONT)
+                        .text_size(px(15.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(gpui::rgb(0x100a1f))
+                        .child(tr("Chọn file client.jar (26.3.jar)")),
+                    &t,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.choose_elyby_client_jar(cx);
+                    cx.notify();
+                })),
+            )
             .when(configured, |d| {
                 d.child(
                     ui::text(12., FontWeight::NORMAL, 0.45)

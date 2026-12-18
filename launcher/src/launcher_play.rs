@@ -961,6 +961,11 @@ impl Launcher {
         self.begin_sign_in(None);
     }
 
+    pub(crate) fn start_elyby_sign_in(&mut self) {
+        self.elyby_sign_in = Some(account::elyby::ElyBySignIn::start());
+        self.elyby_sign_in_state = Some(account::elyby::ElyBySignInState::Starting);
+    }
+
     pub(crate) fn re_sign_in(&mut self, uuid: &str) {
         if let Some(account) = self.accounts.find(uuid).cloned() {
             self.begin_sign_in(Some(account));
@@ -1006,6 +1011,52 @@ impl Launcher {
                     });
                 }
             }
+        })
+        .detach();
+    }
+
+    pub(crate) fn choose_elyby_client_jar(&mut self, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(tr("Choose 26.3.jar").into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(mut paths))) = paths.await else {
+                return;
+            };
+            let Some(jar) = paths.pop() else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                let root = backend::data_dir().join("elyby-minecraft");
+                let destination = root.join("versions/26.3/26.3.jar");
+                let result = (|| {
+                    std::fs::create_dir_all(destination.parent().ok_or("Invalid jar destination")?)
+                        .map_err(|e| e.to_string())?;
+                    std::fs::copy(&jar, &destination).map_err(|e| e.to_string())?;
+                    if let Some(source) = backend::default_minecraft_dir() {
+                        let assets = source.join("assets");
+                        let target = root.join("assets");
+                        if assets.is_dir() && !target.exists() {
+                            #[cfg(unix)]
+                            std::os::unix::fs::symlink(&assets, &target)
+                                .map_err(|e| e.to_string())?;
+                            #[cfg(windows)]
+                            std::os::windows::fs::symlink_dir(&assets, &target)
+                                .map_err(|e| e.to_string())?;
+                        }
+                    }
+                    this.settings.minecraft_dir = Some(root);
+                    this.save_settings();
+                    Ok::<_, String>(())
+                })();
+                if let Err(error) = result {
+                    this.client_error = Some(error);
+                }
+                cx.notify();
+            });
         })
         .detach();
     }

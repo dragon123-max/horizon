@@ -514,6 +514,8 @@ struct Launcher {
     auth_next: u64,
     sign_in: Option<SignIn>,
     sign_in_state: Option<SignInState>,
+    elyby_sign_in: Option<account::elyby::ElyBySignIn>,
+    elyby_sign_in_state: Option<account::elyby::ElyBySignInState>,
     /// What to say when the keychain doesn't keep sign-ins ([`account::no_keychain`]).
     keychain: Option<String>,
     /// Whether an account here owns the game, by the keychain's last answers (the owner gate);

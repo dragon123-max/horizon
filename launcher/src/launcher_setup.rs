@@ -236,6 +236,8 @@ impl Launcher {
             auth_next: 0,
             sign_in: None,
             sign_in_state: None,
+            elyby_sign_in: None,
+            elyby_sign_in_state: None,
             keychain: None,
             owner: None,
             owner_screen_open: false,

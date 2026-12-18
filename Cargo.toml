@@ -169,6 +169,8 @@ opt-level = 3
 [profile.release]
 lto = "thin"
 codegen-units = 1
+opt-level = "s"
+strip = true
 
 # Optimized but quick-to-link builds for iteration: cargo build --profile fast
 [profile.fast]

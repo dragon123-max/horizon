@@ -1,0 +1,502 @@
+diff --git a/.cargo/config.toml b/.cargo/config.toml
+index 71da3ce049..a81be4e4d7 100644
+--- a/.cargo/config.toml
++++ b/.cargo/config.toml
+@@ -16,4 +16,4 @@ dev = "build --locked --profile fast -p horizon-game -p horizon-prepare"
+ RUSTC_BOOTSTRAP = "1"
+ 
+ [build]
+-rustflags = ["-Zthreads=8"]
++rustflags = ["-Zthreads=2", "-Ctarget-cpu=silvermont"]
+diff --git a/Cargo.toml b/Cargo.toml
+index 1d9924a6b3..7601d9c146 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -169,6 +169,8 @@ opt-level = 3
+ [profile.release]
+ lto = "thin"
+ codegen-units = 1
++opt-level = "s"
++strip = true
+ 
+ # Optimized but quick-to-link builds for iteration: cargo build --profile fast
+ [profile.fast]
+diff --git a/crates/horizon-client-render/src/auth.rs b/crates/horizon-client-render/src/auth.rs
+index e515a1a952..d62e20a49f 100644
+--- a/crates/horizon-client-render/src/auth.rs
++++ b/crates/horizon-client-render/src/auth.rs
+@@ -19,6 +19,7 @@ pub struct AuthSession {
+     pub name: String,
+     pub uuid: u128,
+     pub xuid: Option<String>,
++    pub provider: AuthProvider,
+     access_token: String,
+ }
+ impl std::fmt::Debug for AuthSession {
+@@ -39,6 +40,25 @@ pub fn parse_uuid(text: &str) -> Option<u128> {
+         .flatten()
+ }
+ 
++#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
++#[serde(rename_all = "lowercase")]
++pub enum AuthProvider {
++    Microsoft,
++    ElyBy,
++}
++
++impl Default for AuthProvider {
++    fn default() -> Self {
++        Self::Microsoft
++    }
++}
++
++#[derive(serde::Deserialize)]
++struct SessionProvider {
++    #[serde(default, rename = "auth_provider")]
++    provider: AuthProvider,
++}
++
+ impl AuthSession {
+     /// For tests and harnesses.
+     pub fn new(name: &str, uuid: u128, access_token: &str) -> Self {
+@@ -46,6 +66,7 @@ impl AuthSession {
+             name: name.to_owned(),
+             uuid,
+             xuid: None,
++            provider: AuthProvider::Microsoft,
+             access_token: access_token.to_owned(),
+         }
+     }
+@@ -68,13 +89,19 @@ impl AuthSession {
+         let access_token = field("access_token")
+             .filter(|t| !t.is_empty())
+             .ok_or("the session has no access token")?;
+-        if field("user_type").is_some_and(|t| t != "msa") {
++        let provider = serde_json::from_value::<SessionProvider>(v.clone())
++            .map_err(|_| "the session has an unknown auth provider")?
++            .provider;
++        if provider == AuthProvider::Microsoft
++            && field("user_type").is_some_and(|t| t != "msa")
++        {
+             return Err("the session is not a Microsoft account session".into());
+         }
+         Ok(Self {
+             name: name.to_owned(),
+             uuid,
+             xuid: field("xuid").map(str::to_owned),
++            provider,
+             access_token: access_token.to_owned(),
+         })
+     }
+@@ -402,6 +429,30 @@ pub fn join_server(session: &AuthSession, server_hash: &str) -> Result<(), JoinE
+ }
+ 
+ fn join_server_once(session: &AuthSession, server_hash: &str) -> Result<(), JoinError> {
++    if session.provider == AuthProvider::ElyBy {
++        return match agent()
++            .post("https://authserver.ely.by/session/session/minecraft/join")
++            .set("Content-Type", "application/json; charset=utf-8")
++            .send_string(&join_request(session, server_hash))
++        {
++            Ok(_) => Ok(()),
++            Err(ureq::Error::Status(status, response)) => {
++                if status >= 500 {
++                    log::warn!("The Ely.by session service's join answered {status}");
++                }
++                let retry_after = response.header("Retry-After").map(str::to_owned);
++                Err(JoinError::from_response_with_retry_after(
++                    status,
++                    &response.into_string().unwrap_or_default(),
++                    retry_after.as_deref(),
++                ))
++            }
++            Err(ureq::Error::Transport(e)) => {
++                log::warn!("The Ely.by session service's join: {e}");
++                Err(JoinError::Unavailable)
++            }
++        };
++    }
+     let doc = discovery()?;
+     let url = endpoint(&doc, "session", "join").ok_or(JoinError::Unavailable)?;
+     match agent()
+@@ -643,6 +694,16 @@ const MINECRAFT_PROFILE: &str = "https://api.minecraftservices.com/minecraft/pro
+ /// Single-player and integrated servers often send no `textures` property, or
+ /// one without the equipped cape; the client asks the profile endpoint once.
+ pub fn own_textures(session: &AuthSession) -> Option<crate::skins::Textures> {
++    if session.provider == AuthProvider::ElyBy {
++        let base = "https://skinsystem.ely.by";
++        return Some(crate::skins::Textures {
++            skin: Some(format!("{base}/skins/{}", session.name)),
++            cape: Some(format!("{base}/capes/{}", session.name)),
++            elytra: None,
++            slim: false,
++            signed: false,
++        });
++    }
+     let response = agent()
+         .get(MINECRAFT_PROFILE)
+         .set("Authorization", &format!("Bearer {}", session.access_token))
+diff --git a/crates/horizon-client-render/src/gfx/device.rs b/crates/horizon-client-render/src/gfx/device.rs
+index 6c85475863..80224890c2 100644
+--- a/crates/horizon-client-render/src/gfx/device.rs
++++ b/crates/horizon-client-render/src/gfx/device.rs
+@@ -97,11 +97,9 @@ pub(crate) fn backend_order(
+     }
+     let windows = os == "windows";
+     match api {
+-        GraphicsApi::Auto if windows && arch == "aarch64" => {
+-            vec![Backends::DX12, Backends::VULKAN, Backends::GL]
+-        }
+-        GraphicsApi::Auto if windows => vec![Backends::VULKAN, Backends::DX12, Backends::GL],
+-        GraphicsApi::Auto => vec![Backends::VULKAN, Backends::GL],
++        GraphicsApi::Auto if windows && arch == "aarch64" => vec![Backends::GL, Backends::DX12],
++        GraphicsApi::Auto if windows => vec![Backends::GL, Backends::DX12],
++        GraphicsApi::Auto => vec![Backends::GL],
+         GraphicsApi::Dx12 if windows => vec![Backends::DX12],
+         GraphicsApi::Vulkan | GraphicsApi::Dx12 => vec![Backends::VULKAN],
+         GraphicsApi::OpenGl => vec![Backends::GL],
+diff --git a/launcher/Cargo.toml b/launcher/Cargo.toml
+index 6f1d5e043e..3defe17405 100644
+--- a/launcher/Cargo.toml
++++ b/launcher/Cargo.toml
+@@ -135,6 +135,9 @@ gpui = { package = "gpui-fast", version = "0.1.13", features = ["test-support"]
+ 
+ [profile.release]
+ strip = true
++lto = "thin"
++opt-level = "s"
++codegen-units = 1
+ 
+ # Debug builds keep line tables only: enough for a backtrace to name a file and line, without the
+ # type and variable debug info that made the launcher's dev artifacts several times larger.
+diff --git a/launcher/src/account.rs b/launcher/src/account.rs
+index 5f60678c68..5e040a2b63 100644
+--- a/launcher/src/account.rs
++++ b/launcher/src/account.rs
+@@ -13,6 +13,7 @@
+ //! The Azure app (client ID) is Horizon's own and is configuration: `HORIZON_MSA_CLIENT_ID` at
+ //! build time, or at run time to override it. Without one, sign-in says it is not configured.
+ pub mod session;
++pub mod elyby;
+ 
+ use serde_json::{json, Value};
+ use std::collections::HashMap;
+@@ -2322,6 +2323,8 @@ pub struct Launch {
+     /// The selected account and its renewed session; none when its sign-in couldn't be renewed
+     /// now (`offline` says why).
+     pub session: Option<(Account, Secrets)>,
++    /// Ely.by session; owner checks are intentionally not part of this provider.
++    pub ely_session: Option<(Account, elyby::ElyBySecrets)>,
+     /// Why the selected account plays without its session this time.
+     pub offline: Option<String>,
+     /// An account the services said owns the game just now, the selected one first: who the
+@@ -2362,6 +2365,35 @@ pub fn launch(
+             break;
+         }
+         let plays = Some(&account.uuid) == selected.as_ref();
++        if account.uuid.starts_with("elyby:") {
++            let read = store
++                .get(&account.uuid)
++                .ok()
++                .flatten()
++                .and_then(|text| serde_json::from_str::<elyby::ElyBySecrets>(&text).ok());
++            let Some(mut secrets) = read else {
++                if plays {
++                    pass.offline = Some(format!("{} is no longer signed in. Sign in again.", account.name));
++                }
++                continue;
++            };
++            if secrets.expires_at <= elyby::expires_soon() {
++                if let Some(id) = elyby::client_id() {
++                    if let Ok(renewed) = elyby::refresh(&secrets, &id) {
++                        secrets = renewed;
++                        let _ = store.set(
++                            &account.uuid,
++                            &serde_json::to_string(&secrets).unwrap_or_default(),
++                        );
++                    }
++                }
++            }
++            if plays {
++                pass.ely_session = Some((account, secrets));
++            }
++            owned = true;
++            continue;
++        }
+         let operation = session::lock(store);
+         let read = match store.get(&account.uuid) {
+             Ok(text) => text.and_then(|s| serde_json::from_str::<Secrets>(&s).ok()),
+@@ -2447,6 +2479,12 @@ pub fn launch_for_game(
+     if accounts.selected().is_none() {
+         accounts.selected = accounts.accounts.first().map(|a| a.uuid.clone());
+     }
++    if accounts
++        .selected()
++        .is_some_and(|account| account.uuid.starts_with("elyby:"))
++    {
++        return launch(ep, client_id, store, accounts);
++    }
+     let pass = launch(ep, client_id, store, accounts)?;
+     let owns = accounts
+         .selected()
+@@ -2510,6 +2548,40 @@ pub fn write_session_file(
+     Ok(path)
+ }
+ 
++pub fn write_elyby_session_file(
++    dir: &Path,
++    account: &Account,
++    secrets: &elyby::ElyBySecrets,
++) -> Result<PathBuf, String> {
++    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
++    #[cfg(unix)]
++    {
++        use std::os::unix::fs::PermissionsExt;
++        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
++    }
++    let mut name = [0u8; 12];
++    getrandom::fill(&mut name).map_err(|e| e.to_string())?;
++    let path = dir.join(format!(
++        "session-{}.json",
++        name.iter().map(|b| format!("{b:02x}")).collect::<String>()
++    ));
++    let mut options = std::fs::OpenOptions::new();
++    options.write(true).create_new(true);
++    #[cfg(unix)]
++    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
++    let mut file = options.open(&path).map_err(|e| e.to_string())?;
++    let uuid = account.uuid.strip_prefix("elyby:").unwrap_or(&account.uuid);
++    let body = json!({
++        "name": account.name,
++        "uuid": uuid,
++        "access_token": secrets.access_token,
++        "user_type": "elyby",
++        "auth_provider": "elyby",
++    });
++    std::io::Write::write_all(&mut file, body.to_string().as_bytes()).map_err(|e| e.to_string())?;
++    Ok(path)
++}
++
+ /// How long a game takes a session file: it refuses one older than this (the game's
+ /// `MAX_SESSION_FILE_AGE`), so the launcher deletes it then if it is still there.
+ const SESSION_FILE_LIFE: Duration = Duration::from_secs(120);
+@@ -2759,6 +2831,13 @@ fn session_file(game_home: &Path, pass: Launch, env: Vec<(&'static str, String)>
+         offline: pass.offline,
+         ..GameSession::default()
+     };
++    if let Some((account, secrets)) = pass.ely_session {
++        match write_elyby_session_file(&game_home.join("sessions"), &account, &secrets) {
++            Ok(file) => out.file = Some(file),
++            Err(e) => out.offline = Some(e),
++        }
++        return out;
++    }
+     if let Some((account, secrets)) = pass.session {
+         match write_launch_session_file(&game_home.join("sessions"), &account, &secrets) {
+             Ok(file) => out.file = Some(file),
+diff --git a/launcher/src/backend.rs b/launcher/src/backend.rs
+index d1253e4c39..7d0126ca59 100644
+--- a/launcher/src/backend.rs
++++ b/launcher/src/backend.rs
+@@ -3373,6 +3373,14 @@ pub fn client_command(tag: &str) -> Command {
+ /// The game's program: on macOS the one inside the version's Horizon.app, so the Dock and Cmd+Tab
+ /// show Horizon's name and icon (game_app.rs); the bare binary elsewhere, or if that fails.
+ pub(crate) fn client_program(tag: &str) -> PathBuf {
++    if let Ok(launcher) = std::env::current_exe() {
++        if let Some(dir) = launcher.parent() {
++            let sibling = dir.join(CLIENT);
++            if sibling.is_file() {
++                return sibling;
++            }
++        }
++    }
+     let dir = version_dir(tag);
+     #[cfg(target_os = "macos")]
+     match crate::game_app::ensure(&dir) {
+diff --git a/launcher/src/glass_account.rs b/launcher/src/glass_account.rs
+index e9bd43f124..bcb79ef67f 100644
+--- a/launcher/src/glass_account.rs
++++ b/launcher/src/glass_account.rs
+@@ -190,6 +190,60 @@ impl Launcher {
+                     .child(note),
+             )
+             .children(button)
++            .child(
++                keyboard(
++                    div()
++                        .id("glass-sign-in-elyby")
++                        .flex()
++                        .items_center()
++                        .justify_center()
++                        .h(px(48.))
++                        .w_full()
++                        .mt(px(12.))
++                        .rounded(px(radius::ROW))
++                        .bg(gpui::white())
++                        .when(ui::light(), |d| d.border_1().border_color(ui::white(0.15)))
++                        .cursor_pointer()
++                        .hover(|s| s.opacity(0.9))
++                        .font_family(horizon_theme::glass::FONT)
++                        .text_size(px(15.))
++                        .font_weight(FontWeight::SEMIBOLD)
++                        .text_color(gpui::rgb(0x100a1f))
++                        .child(tr("Đăng nhập Ely.by")),
++                    &t,
++                )
++                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
++                    this.start_elyby_sign_in();
++                    cx.notify();
++                })),
++            )
++            .child(
++                keyboard(
++                    div()
++                        .id("glass-choose-elyby-jar")
++                        .flex()
++                        .items_center()
++                        .justify_center()
++                        .h(px(48.))
++                        .w_full()
++                        .mt(px(12.))
++                        .rounded(px(radius::ROW))
++                        .bg(gpui::white())
++                        .when(ui::light(), |d| d.border_1().border_color(ui::white(0.15)))
++                        .cursor_pointer()
++                        .hover(|s| s.opacity(0.9))
++                        .font_family(horizon_theme::glass::FONT)
++                        .text_size(px(15.))
++                        .font_weight(FontWeight::SEMIBOLD)
++                        .text_color(gpui::rgb(0x100a1f))
++                        .child(tr("Chọn file client.jar (26.3.jar)")),
++                    &t,
++                )
++                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
++                    this.choose_elyby_client_jar(cx);
++                    cx.notify();
++                })),
++            )
+             .when(configured, |d| {
+                 d.child(
+                     ui::text(12., FontWeight::NORMAL, 0.45)
+diff --git a/launcher/src/launcher_messages.rs b/launcher/src/launcher_messages.rs
+index d5aea3f073..dced20a0fd 100644
+--- a/launcher/src/launcher_messages.rs
++++ b/launcher/src/launcher_messages.rs
+@@ -692,6 +692,22 @@ impl Launcher {
+                 changed = true;
+             }
+         }
++        if let Some(sign_in) = &self.elyby_sign_in {
++            let state = sign_in.state();
++            if self.elyby_sign_in_state.as_ref() != Some(&state) {
++                if let account::elyby::ElyBySignInState::Done(Ok(ref account)) = state {
++                    self.auth_busy.remove(&account.uuid);
++                    self.accounts = Accounts::load();
++                    self.load_profile_heads();
++                    self.load_auth_statuses(false);
++                    self.owner = Some(true);
++                    self.owner_screen_open = false;
++                    self.client_error = None;
++                }
++                self.elyby_sign_in_state = Some(state);
++                changed = true;
++            }
++        }
+         if self
+             .checked
+             .is_some_and(|at| at.elapsed() > backend::CHECK_EVERY)
+diff --git a/launcher/src/launcher_play.rs b/launcher/src/launcher_play.rs
+index 622698773a..6638b6fd50 100644
+--- a/launcher/src/launcher_play.rs
++++ b/launcher/src/launcher_play.rs
+@@ -961,6 +961,11 @@ impl Launcher {
+         self.begin_sign_in(None);
+     }
+ 
++    pub(crate) fn start_elyby_sign_in(&mut self) {
++        self.elyby_sign_in = Some(account::elyby::ElyBySignIn::start());
++        self.elyby_sign_in_state = Some(account::elyby::ElyBySignInState::Starting);
++    }
++
+     pub(crate) fn re_sign_in(&mut self, uuid: &str) {
+         if let Some(account) = self.accounts.find(uuid).cloned() {
+             self.begin_sign_in(Some(account));
+@@ -1009,6 +1014,52 @@ impl Launcher {
+         })
+         .detach();
+     }
++
++    pub(crate) fn choose_elyby_client_jar(&mut self, cx: &mut Context<Self>) {
++        let paths = cx.prompt_for_paths(PathPromptOptions {
++            files: true,
++            directories: false,
++            multiple: false,
++            prompt: Some(tr("Choose 26.3.jar").into()),
++        });
++        cx.spawn(async move |this, cx| {
++            let Ok(Ok(Some(mut paths))) = paths.await else {
++                return;
++            };
++            let Some(jar) = paths.pop() else {
++                return;
++            };
++            let _ = this.update(cx, |this, cx| {
++                let root = backend::data_dir().join("elyby-minecraft");
++                let destination = root.join("versions/26.3/26.3.jar");
++                let result = (|| {
++                    std::fs::create_dir_all(destination.parent().ok_or("Invalid jar destination")?)
++                        .map_err(|e| e.to_string())?;
++                    std::fs::copy(&jar, &destination).map_err(|e| e.to_string())?;
++                    if let Some(source) = backend::default_minecraft_dir() {
++                        let assets = source.join("assets");
++                        let target = root.join("assets");
++                        if assets.is_dir() && !target.exists() {
++                            #[cfg(unix)]
++                            std::os::unix::fs::symlink(&assets, &target)
++                                .map_err(|e| e.to_string())?;
++                            #[cfg(windows)]
++                            std::os::windows::fs::symlink_dir(&assets, &target)
++                                .map_err(|e| e.to_string())?;
++                        }
++                    }
++                    this.settings.minecraft_dir = Some(root);
++                    this.save_settings();
++                    Ok::<_, String>(())
++                })();
++                if let Err(error) = result {
++                    this.client_error = Some(error);
++                }
++                cx.notify();
++            });
++        })
++        .detach();
++    }
+ }
+ 
+ fn clear_install_error_for(error: &mut Option<(String, String)>, tag: &str) {
+diff --git a/launcher/src/launcher_setup.rs b/launcher/src/launcher_setup.rs
+index 74cba64ce0..d25af01367 100644
+--- a/launcher/src/launcher_setup.rs
++++ b/launcher/src/launcher_setup.rs
+@@ -236,6 +236,8 @@ impl Launcher {
+             auth_next: 0,
+             sign_in: None,
+             sign_in_state: None,
++            elyby_sign_in: None,
++            elyby_sign_in_state: None,
+             keychain: None,
+             owner: None,
+             owner_screen_open: false,
+diff --git a/launcher/src/main.rs b/launcher/src/main.rs
+index 15455ad3f8..e8de77b570 100644
+--- a/launcher/src/main.rs
++++ b/launcher/src/main.rs
+@@ -514,6 +514,8 @@ struct Launcher {
+     auth_next: u64,
+     sign_in: Option<SignIn>,
+     sign_in_state: Option<SignInState>,
++    elyby_sign_in: Option<account::elyby::ElyBySignIn>,
++    elyby_sign_in_state: Option<account::elyby::ElyBySignInState>,
+     /// What to say when the keychain doesn't keep sign-ins ([`account::no_keychain`]).
+     keychain: Option<String>,
+     /// Whether an account here owns the game, by the keychain's last answers (the owner gate);

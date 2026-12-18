@@ -19,6 +19,7 @@ pub struct AuthSession {
     pub name: String,
     pub uuid: u128,
     pub xuid: Option<String>,
+    pub provider: AuthProvider,
     access_token: String,
 }
 impl std::fmt::Debug for AuthSession {
@@ -39,6 +40,25 @@ pub fn parse_uuid(text: &str) -> Option<u128> {
         .flatten()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AuthProvider {
+    Microsoft,
+    ElyBy,
+}
+
+impl Default for AuthProvider {
+    fn default() -> Self {
+        Self::Microsoft
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct SessionProvider {
+    #[serde(default, rename = "auth_provider")]
+    provider: AuthProvider,
+}
+
 impl AuthSession {
     /// For tests and harnesses.
     pub fn new(name: &str, uuid: u128, access_token: &str) -> Self {
@@ -46,6 +66,7 @@ impl AuthSession {
             name: name.to_owned(),
             uuid,
             xuid: None,
+            provider: AuthProvider::Microsoft,
             access_token: access_token.to_owned(),
         }
     }
@@ -68,13 +89,19 @@ impl AuthSession {
         let access_token = field("access_token")
             .filter(|t| !t.is_empty())
             .ok_or("the session has no access token")?;
-        if field("user_type").is_some_and(|t| t != "msa") {
+        let provider = serde_json::from_value::<SessionProvider>(v.clone())
+            .map_err(|_| "the session has an unknown auth provider")?
+            .provider;
+        if provider == AuthProvider::Microsoft
+            && field("user_type").is_some_and(|t| t != "msa")
+        {
             return Err("the session is not a Microsoft account session".into());
         }
         Ok(Self {
             name: name.to_owned(),
             uuid,
             xuid: field("xuid").map(str::to_owned),
+            provider,
             access_token: access_token.to_owned(),
         })
     }
@@ -402,6 +429,30 @@ pub fn join_server(session: &AuthSession, server_hash: &str) -> Result<(), JoinE
 }
 
 fn join_server_once(session: &AuthSession, server_hash: &str) -> Result<(), JoinError> {
+    if session.provider == AuthProvider::ElyBy {
+        return match agent()
+            .post("https://authserver.ely.by/session/session/minecraft/join")
+            .set("Content-Type", "application/json; charset=utf-8")
+            .send_string(&join_request(session, server_hash))
+        {
+            Ok(_) => Ok(()),
+            Err(ureq::Error::Status(status, response)) => {
+                if status >= 500 {
+                    log::warn!("The Ely.by session service's join answered {status}");
+                }
+                let retry_after = response.header("Retry-After").map(str::to_owned);
+                Err(JoinError::from_response_with_retry_after(
+                    status,
+                    &response.into_string().unwrap_or_default(),
+                    retry_after.as_deref(),
+                ))
+            }
+            Err(ureq::Error::Transport(e)) => {
+                log::warn!("The Ely.by session service's join: {e}");
+                Err(JoinError::Unavailable)
+            }
+        };
+    }
     let doc = discovery()?;
     let url = endpoint(&doc, "session", "join").ok_or(JoinError::Unavailable)?;
     match agent()
@@ -643,6 +694,16 @@ const MINECRAFT_PROFILE: &str = "https://api.minecraftservices.com/minecraft/pro
 /// Single-player and integrated servers often send no `textures` property, or
 /// one without the equipped cape; the client asks the profile endpoint once.
 pub fn own_textures(session: &AuthSession) -> Option<crate::skins::Textures> {
+    if session.provider == AuthProvider::ElyBy {
+        let base = "https://skinsystem.ely.by";
+        return Some(crate::skins::Textures {
+            skin: Some(format!("{base}/skins/{}", session.name)),
+            cape: Some(format!("{base}/capes/{}", session.name)),
+            elytra: None,
+            slim: false,
+            signed: false,
+        });
+    }
     let response = agent()
         .get(MINECRAFT_PROFILE)
         .set("Authorization", &format!("Bearer {}", session.access_token))

@@ -97,11 +97,9 @@ pub(crate) fn backend_order(
     }
     let windows = os == "windows";
     match api {
-        GraphicsApi::Auto if windows && arch == "aarch64" => {
-            vec![Backends::DX12, Backends::VULKAN, Backends::GL]
-        }
-        GraphicsApi::Auto if windows => vec![Backends::VULKAN, Backends::DX12, Backends::GL],
-        GraphicsApi::Auto => vec![Backends::VULKAN, Backends::GL],
+        GraphicsApi::Auto if windows && arch == "aarch64" => vec![Backends::GL, Backends::DX12],
+        GraphicsApi::Auto if windows => vec![Backends::GL, Backends::DX12],
+        GraphicsApi::Auto => vec![Backends::GL],
         GraphicsApi::Dx12 if windows => vec![Backends::DX12],
         GraphicsApi::Vulkan | GraphicsApi::Dx12 => vec![Backends::VULKAN],
         GraphicsApi::OpenGl => vec![Backends::GL],

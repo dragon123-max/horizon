@@ -16,4 +16,4 @@ dev = "build --locked --profile fast -p horizon-game -p horizon-prepare"
 RUSTC_BOOTSTRAP = "1"
 
 [build]
-rustflags = ["-Zthreads=8"]
+rustflags = ["-Zthreads=2", "-Ctarget-cpu=silvermont"]

@@ -13,6 +13,7 @@
 //! The Azure app (client ID) is Horizon's own and is configuration: `HORIZON_MSA_CLIENT_ID` at
 //! build time, or at run time to override it. Without one, sign-in says it is not configured.
 pub mod session;
+pub mod elyby;
 
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -2322,6 +2323,8 @@ pub struct Launch {
     /// The selected account and its renewed session; none when its sign-in couldn't be renewed
     /// now (`offline` says why).
     pub session: Option<(Account, Secrets)>,
+    /// Ely.by session; owner checks are intentionally not part of this provider.
+    pub ely_session: Option<(Account, elyby::ElyBySecrets)>,
     /// Why the selected account plays without its session this time.
     pub offline: Option<String>,
     /// An account the services said owns the game just now, the selected one first: who the
@@ -2362,6 +2365,35 @@ pub fn launch(
             break;
         }
         let plays = Some(&account.uuid) == selected.as_ref();
+        if account.uuid.starts_with("elyby:") {
+            let read = store
+                .get(&account.uuid)
+                .ok()
+                .flatten()
+                .and_then(|text| serde_json::from_str::<elyby::ElyBySecrets>(&text).ok());
+            let Some(mut secrets) = read else {
+                if plays {
+                    pass.offline = Some(format!("{} is no longer signed in. Sign in again.", account.name));
+                }
+                continue;
+            };
+            if secrets.expires_at <= elyby::expires_soon() {
+                if let Some(id) = elyby::client_id() {
+                    if let Ok(renewed) = elyby::refresh(&secrets, &id) {
+                        secrets = renewed;
+                        let _ = store.set(
+                            &account.uuid,
+                            &serde_json::to_string(&secrets).unwrap_or_default(),
+                        );
+                    }
+                }
+            }
+            if plays {
+                pass.ely_session = Some((account, secrets));
+            }
+            owned = true;
+            continue;
+        }
         let operation = session::lock(store);
         let read = match store.get(&account.uuid) {
             Ok(text) => text.and_then(|s| serde_json::from_str::<Secrets>(&s).ok()),
@@ -2447,6 +2479,12 @@ pub fn launch_for_game(
     if accounts.selected().is_none() {
         accounts.selected = accounts.accounts.first().map(|a| a.uuid.clone());
     }
+    if accounts
+        .selected()
+        .is_some_and(|account| account.uuid.starts_with("elyby:"))
+    {
+        return launch(ep, client_id, store, accounts);
+    }
     let pass = launch(ep, client_id, store, accounts)?;
     let owns = accounts
         .selected()
@@ -2505,6 +2543,40 @@ pub fn write_session_file(
         "access_token": secrets.minecraft_token,
         "user_type": "msa",
         "xuid": secrets.xuid,
+    });
+    std::io::Write::write_all(&mut file, body.to_string().as_bytes()).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
+pub fn write_elyby_session_file(
+    dir: &Path,
+    account: &Account,
+    secrets: &elyby::ElyBySecrets,
+) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    }
+    let mut name = [0u8; 12];
+    getrandom::fill(&mut name).map_err(|e| e.to_string())?;
+    let path = dir.join(format!(
+        "session-{}.json",
+        name.iter().map(|b| format!("{b:02x}")).collect::<String>()
+    ));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(&path).map_err(|e| e.to_string())?;
+    let uuid = account.uuid.strip_prefix("elyby:").unwrap_or(&account.uuid);
+    let body = json!({
+        "name": account.name,
+        "uuid": uuid,
+        "access_token": secrets.access_token,
+        "user_type": "elyby",
+        "auth_provider": "elyby",
     });
     std::io::Write::write_all(&mut file, body.to_string().as_bytes()).map_err(|e| e.to_string())?;
     Ok(path)
@@ -2759,6 +2831,13 @@ fn session_file(game_home: &Path, pass: Launch, env: Vec<(&'static str, String)>
         offline: pass.offline,
         ..GameSession::default()
     };
+    if let Some((account, secrets)) = pass.ely_session {
+        match write_elyby_session_file(&game_home.join("sessions"), &account, &secrets) {
+            Ok(file) => out.file = Some(file),
+            Err(e) => out.offline = Some(e),
+        }
+        return out;
+    }
     if let Some((account, secrets)) = pass.session {
         match write_launch_session_file(&game_home.join("sessions"), &account, &secrets) {
             Ok(file) => out.file = Some(file),
