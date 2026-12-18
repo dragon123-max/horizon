@@ -14,11 +14,14 @@ pub const ELYBY_CLIENT_ID_NOT_CONFIGURED: &str =
 pub const ELYBY_CLIENT_ID_PLACEHOLDER: &str = "YOUR_ELYBY_CLIENT_ID";
 
 pub fn client_id() -> Option<String> {
-    std::env::var("ELYBY_CLIENT_ID")
+    Some(
+        std::env::var("ELYBY_CLIENT_ID")
         .ok()
         .or_else(|| option_env!("ELYBY_CLIENT_ID").map(str::to_owned))
         .map(|id| id.trim().to_owned())
         .filter(|id| !id.is_empty() && id != ELYBY_CLIENT_ID_PLACEHOLDER)
+        .unwrap_or_else(|| "horizon-launcher6".into()),
+    )
 }
 
 fn authorize_url() -> String {
@@ -179,7 +182,9 @@ pub fn sign_in() -> Result<(ElyByAccount, ElyBySecrets), String> {
     let listener = TcpListener::bind("127.0.0.1:0")
         .map_err(|_| "Could not start the Ely.by sign-in callback.")?;
     let port = listener.local_addr().map_err(|_| "No Ely.by callback port")?.port();
-    let redirect_uri = format!("http://127.0.0.1:{port}/callback");
+    // Desktop loopback redirect: Ely.by registers the 127.0.0.1 loopback application,
+    // while the ephemeral port is selected locally for PKCE callback traffic.
+    let redirect_uri = format!("http://127.0.0.1:{port}");
     let verifier = random_verifier();
     let challenge = base64_url(&Sha256::digest(verifier.as_bytes()));
     let authorization = format!(

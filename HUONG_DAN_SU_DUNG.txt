@@ -1,0 +1,7 @@
+Horizon ElyBy N2830
+
+1. Dat Ely.by Client ID: mac dinh la horizon-launcher6 trong launcher/src/account/elyby.rs.
+   Co the ghi de bang bien moi truong ELYBY_CLIENT_ID khi khoi dong/build.
+2. Dang nhap Ely.by, chon tai khoan ElyBy, sau do bam Play.
+3. Neu can, dung nut "Chon file client.jar (26.3.jar)" de chon jar ngoai.
+4. Discord/owner gate Microsoft khong ap dung cho tai khoan ElyBy.
