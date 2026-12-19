@@ -26,17 +26,17 @@ pub fn client_id() -> Option<String> {
 
 fn authorize_url() -> String {
     std::env::var("ELYBY_AUTHORIZE_URL")
-        .unwrap_or_else(|_| "https://ely.by/oauth2/authorize".into())
+        .unwrap_or_else(|_| "https://account.ely.by/oauth2/v1".into())
 }
 
 fn token_url() -> String {
     std::env::var("ELYBY_TOKEN_URL")
-        .unwrap_or_else(|_| "https://authserver.ely.by/oauth2/token".into())
+        .unwrap_or_else(|_| "https://account.ely.by/api/oauth2/v1/token".into())
 }
 
 fn profile_url() -> String {
     std::env::var("ELYBY_PROFILE_URL")
-        .unwrap_or_else(|_| "https://authserver.ely.by/api/v1/user".into())
+        .unwrap_or_else(|_| "https://account.ely.by/api/account/v1/info".into())
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -141,7 +141,7 @@ fn read_callback_code(stream: &mut TcpStream) -> Result<String, String> {
 }
 
 fn token_request(form: &[(&str, &str)]) -> Result<serde_json::Value, String> {
-    crate::backend::agent("https://authserver.ely.by")
+    crate::backend::agent("https://account.ely.by")
         .post(&token_url())
         .send_form(form)
         .map_err(|e| format!("Ely.by token request failed: {e}"))?
@@ -150,7 +150,7 @@ fn token_request(form: &[(&str, &str)]) -> Result<serde_json::Value, String> {
 }
 
 fn profile(access_token: &str) -> Result<ElyByAccount, String> {
-    let response = crate::backend::agent(&profile_url())
+    let response = crate::backend::agent("https://account.ely.by")
         .get(&profile_url())
         .set("Authorization", &format!("Bearer {access_token}"))
         .call()
@@ -193,7 +193,7 @@ pub fn sign_in() -> Result<(ElyByAccount, ElyBySecrets), String> {
         percent_encode(&client_id),
         percent_encode(&redirect_uri),
         percent_encode(&challenge),
-        percent_encode("openid offline_access")
+        percent_encode("account_info offline_access minecraft_server_session")
     );
     crate::private_window::open(&authorization)
         .map_err(|e| format!("Could not open Ely.by sign-in: {e}"))?;
