@@ -53,6 +53,15 @@ pub fn worker_count() -> usize {
     *COUNT.get_or_init(|| {
         parse_worker_count(std::env::var("HORIZON_WORKER_THREADS").ok())
             .unwrap_or_else(|| available_parallelism().map_or(1, |n| n.get()))
+            // On a dual-core machine, every helper pool besides the
+            // render thread would otherwise compete with the frame for
+            // the same physical cores. Keep one low-priority worker so
+            // chunk work can progress without consuming the render core.
+            .min(if available_parallelism().map_or(1, |n| n.get()) <= 2 {
+                1
+            } else {
+                usize::MAX
+            })
     })
 }
 

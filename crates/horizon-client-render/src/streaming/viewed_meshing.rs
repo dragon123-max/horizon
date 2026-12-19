@@ -42,7 +42,9 @@ pub const MAX_VIEWED_SECTIONS: usize = 8192;
 pub const VIEWED_MESH_WORKERS: usize = 1;
 /// The most viewed sections that enter their sets in a frame, all levels together; the rest
 /// wait for the next frames.
-pub const VIEWED_UPLOADS_PER_FRAME: usize = 4;
+/// Keep viewed-level mesh uploads modest so a burst of finished chunks
+/// cannot monopolize the render thread on low-core machines.
+pub const VIEWED_UPLOADS_PER_FRAME: usize = 2;
 /// The most viewed jobs queued, running, or finished awaiting upload, all levels together.
 /// Queued and running jobs each hold their column's 3x3 region; finished jobs count until
 /// drained, and jobs past what one worker meshes in a few frames would only go stale.
