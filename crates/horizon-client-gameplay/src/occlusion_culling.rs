@@ -1399,6 +1399,12 @@ impl AsyncOcclusionCuller {
     fn finish_frame_inner(&mut self, world: &World, facts: &BlockFacts) {
         let queries = self.queries.get_mut();
         if self.pending {
+            if self.camera_stationary {
+                // A worker can still be in flight when the camera becomes stationary.
+                // Keep its queries for the next free frame instead of dropping the
+                // only opportunity to seed this camera position.
+                return;
+            }
             let mut stats = self.stats.borrow_mut();
             stats.queries_dropped_while_pending = stats
                 .queries_dropped_while_pending

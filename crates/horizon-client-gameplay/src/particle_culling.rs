@@ -169,6 +169,8 @@ struct ParticleAsyncCuller {
     results: Option<CullResults>,
     queries: RefCell<Vec<CullKey>>,
     camera: [f64; 3],
+    previous_camera_key: Option<[u64; 3]>,
+    camera_stationary: bool,
     stamp: SnapshotKey,
     pending: bool,
 }
@@ -195,6 +197,8 @@ impl ParticleAsyncCuller {
             results: None,
             queries: RefCell::new(Vec::new()),
             camera: [0.0; 3],
+            previous_camera_key: None,
+            camera_stationary: true,
             stamp: SnapshotKey {
                 world_revision: 0,
                 chunks_revision: 0,
@@ -206,6 +210,11 @@ impl ParticleAsyncCuller {
 
     fn begin_frame(&mut self, camera: glam::DVec3, world: &World) {
         self.camera = camera.to_array();
+        let camera_key = self.camera.map(f64::to_bits);
+        self.camera_stationary = self
+            .previous_camera_key
+            .is_none_or(|previous| previous == camera_key);
+        self.previous_camera_key = Some(camera_key);
         self.stamp = SnapshotKey {
             world_revision: world.revision,
             chunks_revision: world.chunks.membership_revision(),
@@ -286,7 +295,9 @@ impl ParticleAsyncCuller {
     fn finish_frame(&mut self, world: &World, facts: &BlockFacts) {
         let queries = self.queries.get_mut();
         if self.pending {
-            queries.clear();
+            if !self.camera_stationary {
+                queries.clear();
+            }
             return;
         }
         if queries.is_empty() {
