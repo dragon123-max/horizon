@@ -173,6 +173,17 @@ mod vertex_tests {
     use super::TerrainVertex;
 
     #[test]
+    fn terrain_vertex_has_compact_gpu_layout() {
+        assert_eq!(std::mem::size_of::<TerrainVertex>(), 24);
+        assert_eq!(std::mem::align_of::<TerrainVertex>(), 4);
+        assert_eq!(std::mem::offset_of!(TerrainVertex, pos), 0);
+        assert_eq!(std::mem::offset_of!(TerrainVertex, uv), 12);
+        assert_eq!(std::mem::offset_of!(TerrainVertex, layer), 16);
+        assert_eq!(std::mem::offset_of!(TerrainVertex, light), 18);
+        assert_eq!(std::mem::offset_of!(TerrainVertex, color), 20);
+    }
+
+    #[test]
     fn baked_face_keeps_shape_bounds_and_fixed_point_uvs() {
         use crate::models::catalog::BakedFace;
         use horizon_assets::{
