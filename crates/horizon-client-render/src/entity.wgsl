@@ -61,7 +61,7 @@ fn world_warp_point(p: vec3<f32>) -> vec3<f32> {
 // the same repeating, linearly filtered sampler as the item glint.
 @group(0) @binding(7) var glint_armor_tex: texture_2d<f32>;
 struct Out {
-    @builtin(position) clip: vec4<f32>,
+    @invariant @builtin(position) clip: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) color: vec4<f32>,
     // The distances fog reads: .x spherical, .y cylindrical. One vec2 rather than two floats, so that

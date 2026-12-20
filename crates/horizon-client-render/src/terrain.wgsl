@@ -236,7 +236,7 @@ struct TerrainOut {
 // component is still interpolated on its own (and the integers stay flat), so each pixel gets
 // the very values the separate locations gave it.
 struct TerrainWire {
-    @builtin(position) clip: vec4<f32>,
+    @invariant @builtin(position) clip: vec4<f32>,
     // The colour.
     @location(0) a: vec4<f32>,
     // `local` and `visibility`.
@@ -904,7 +904,7 @@ fn solid_finish_at(in: TerrainOut, texel: vec4<f32>, color: vec4<f32>, du: vec2<
 // Native still-fluid boxes use block sprites and lightmap without terrain AO/emission
 // packing or entity-model diffuse shading. The absolute sprite layer occupies glint UV x.
 struct NativeFluidOut {
-    @builtin(position) clip: vec4<f32>,
+    @invariant @builtin(position) clip: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) color: vec4<f32>,
     @location(2) @interpolate(flat) sprite: u32,
@@ -934,7 +934,7 @@ struct NativeFluidOut {
 // full permission/warranty notice in THIRD_PARTY_NOTICES.md.
 override NATIVE_MODEL_ALPHA_CUTOFF: f32 = 0.0;
 struct NativeModelOut {
-    @builtin(position) clip: vec4<f32>,
+    @invariant @builtin(position) clip: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) color: vec4<f32>,
     @location(2) @interpolate(flat) sprite: u32,
