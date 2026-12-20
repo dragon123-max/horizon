@@ -218,16 +218,12 @@ fn region(page: u32) -> vec2<u32> {
     return vec2<u32>(tables[at], tables[at + 1u]);
 }
 
-// streaming.rs `in_view_distance` around the camera's column. A gap at or past
-// the distance cannot pass, so testing it first keeps the squares in range.
+// streaming.rs `in_view_distance` around the camera's spherical render distance.
 fn near(x: i32, z: i32) -> bool {
     let r = params.near;
-    let gx = max(abs(x - params.cam_x) - 1, 0);
-    let gz = max(abs(z - params.cam_z) - 1, 0);
-    if gx >= r || gz >= r {
-        return false;
-    }
-    return gx * gx + gz * gz < r * r;
+    let dx = x - params.cam_x;
+    let dz = z - params.cam_z;
+    return dx * dx + dz * dz <= r * r;
 }
 
 // occlusion.rs `Occlusion::contains` (`Graph::contains`): with no graph, or with

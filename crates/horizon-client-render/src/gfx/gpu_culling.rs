@@ -1897,13 +1897,10 @@ mod tests {
     /// `gpu_culling.wgsl`'s `near`, on the CPU.
     fn near(params: &Params, x: i32, z: i32) -> bool {
         let r = params.near;
-        let gap = |d: i32| d.wrapping_abs().wrapping_sub(1).max(0);
-        let gx = gap(x.wrapping_sub(params.cam_x));
-        let gz = gap(z.wrapping_sub(params.cam_z));
-        if gx >= r || gz >= r {
-            return false;
-        }
-        gx.wrapping_mul(gx).wrapping_add(gz.wrapping_mul(gz)) < r.wrapping_mul(r)
+        let dx = i64::from(x) - i64::from(params.cam_x);
+        let dz = i64::from(z) - i64::from(params.cam_z);
+        let r = i64::from(r);
+        dx * dx + dz * dz <= r * r
     }
 
     /// `gpu_culling.wgsl`'s `in_frustum`, on the CPU and in its order: the box

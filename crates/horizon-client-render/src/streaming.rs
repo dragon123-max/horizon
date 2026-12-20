@@ -3842,13 +3842,12 @@ impl Streaming {
     }
 }
 /// `ChunkTrackingView.isInViewDistance`: whether the column (x, z) is drawn
-/// at this render distance around `center`, the camera's column
-/// (`SectionOcclusionGraph.isInViewDistance`). Each axis gets a column of
-/// slack, so this reaches past the circle of `radius` columns.
+/// at this spherical render distance around `center`, the camera's column.
 pub fn in_view_distance(center: (i32, i32), radius: i32, x: i32, z: i32) -> bool {
-    let gap = |d: i32| i64::from((d.abs() - 1).max(0));
-    let (dx, dz) = (gap(x - center.0), gap(z - center.1));
-    dx * dx + dz * dz < i64::from(radius) * i64::from(radius)
+    let dx = i64::from(x) - i64::from(center.0);
+    let dz = i64::from(z) - i64::from(center.1);
+    let radius = i64::from(radius);
+    dx * dx + dz * dz <= radius * radius
 }
 /// How long a view's columns are waited for (`ViewArrival`): a server may never
 /// fill it.
@@ -6657,24 +6656,28 @@ mod tests {
     }
 
     #[test]
-    fn view_distance_is_vanillas_shape() {
-        // ChunkTrackingView.isInViewDistance at render distance 12: a column
-        // of slack on each axis, so 533 columns rather than the 441 of a
-        // circle of radius 12.
+    fn view_distance_is_spherical() {
         let count = |r: i32| {
             (-40..=40)
                 .flat_map(|x| (-40..=40).map(move |z| (x, z)))
                 .filter(|&(x, z)| in_view_distance((5, -7), r, x + 5, z - 7))
                 .count()
         };
-        assert_eq!(count(12), 533);
-        assert_eq!(count(2), 25);
-        for (x, z, inside) in [(12, 0, true), (13, 0, false), (9, 9, true), (10, 9, false)] {
-            assert_eq!(in_view_distance((0, 0), 12, x, z), inside, "({x}, {z})");
+        assert_eq!(count(12), 441);
+        assert_eq!(count(2), 13);
+        for (r, x, z, inside) in [
+            (12, 12, 0, true),
+            (12, 13, 0, false),
+            (12, 8, 8, true),
+            (12, 9, 8, false),
+            (2, 2, 0, true),
+            (2, 2, 1, false),
+        ] {
+            assert_eq!(in_view_distance((0, 0), r, x, z), inside, "({r}, {x}, {z})");
             assert_eq!(
-                in_view_distance((0, 0), 12, -z, -x),
+                in_view_distance((0, 0), r, -z, -x),
                 inside,
-                "({}, {})",
+                "({r}, {}, {})",
                 -z,
                 -x
             );

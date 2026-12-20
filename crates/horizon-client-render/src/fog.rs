@@ -239,7 +239,7 @@ pub struct FogInputs<'a> {
 
 /// `FogRenderer.setupFog` + `computeFogColor`.
 pub fn setup_fog(tables: &FogTables, state: &FogState, input: &FogInputs) -> FogData {
-    let rd = input.render_distance_chunks as f32 * 16.0;
+    let rd = spherical_render_distance_blocks(input.render_distance_chunks);
     let sky = input.sky;
     let eye_in_water = input.fog_type == FogType::Water;
     let water_vision = if eye_in_water && !input.camera_is_local_player {
@@ -440,6 +440,11 @@ pub fn setup_fog(tables: &FogTables, state: &FogState, input: &FogInputs) -> Fog
         fog.environmental_end *= scale;
     }
     fog
+}
+
+/// Convert a spherical chunk radius to the fog radius in blocks.
+fn spherical_render_distance_blocks(radius_chunks: i32) -> f32 {
+    radius_chunks as f32 * 16.0
 }
 /// Horizon's Fog option turned off (`horizon-graphics.txt` `fog:false`):
 /// no distance fog, in any dimension: the dimension's and biome's own fog

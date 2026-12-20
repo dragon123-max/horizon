@@ -399,7 +399,7 @@ impl Opt {
             Opt::Fov => unit(s.fov, 30.0, 110.0),
             Opt::RenderDistance => unit(
                 s.render_distance as f32,
-                2.0,
+                crate::options_file::MIN_RENDER_DISTANCE as f32,
                 crate::options_file::MAX_RENDER_DISTANCE as f32,
             ),
             Opt::SimulationDistance => unit(s.simulation_distance as f32, 5.0, 32.0),
@@ -1024,8 +1024,10 @@ impl Opt {
             ),
             Opt::Fov => s.fov = step(30.0, 110.0),
             Opt::RenderDistance => {
-                s.render_distance =
-                    step(2.0, crate::options_file::MAX_RENDER_DISTANCE as f32) as i32
+                s.render_distance = step(
+                    crate::options_file::MIN_RENDER_DISTANCE as f32,
+                    crate::options_file::MAX_RENDER_DISTANCE as f32,
+                ) as i32
             }
             Opt::SimulationDistance => s.simulation_distance = step(5.0, 32.0) as i32,
             Opt::Sensitivity => s.sensitivity = v,
