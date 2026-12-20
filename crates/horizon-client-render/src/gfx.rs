@@ -8647,7 +8647,20 @@ impl Renderer {
     /// (linear, clamped, `bit` anisotropy when anisotropic) and terrain.wgsl's sampleNearest,
     /// or sampleRGSS for RGSS.
     pub fn set_texture_filtering(&mut self, filtering: i32, bit: i32) {
-        let filtering = filtering.clamp(0, 2) as u32;
+        let filtering = if matches!(
+            crate::graphics::detect_hardware_tier(
+                &self.adapter.get_info(),
+                horizon_system::ram_bytes()
+            ),
+            crate::graphics::HardwareTier::UltraLowLegacyGl
+        ) {
+            // Bay Trail/legacy Intel GL tiers do not have enough fragment throughput for
+            // RGSS or anisotropic texture sampling. Keep the player's persisted setting
+            // untouched, but use the cheap terrain sampling path at runtime.
+            0
+        } else {
+            filtering.clamp(0, 2) as u32
+        };
         let anisotropy = if filtering == 2 {
             sampler_anisotropy(bit)
         } else {

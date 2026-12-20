@@ -713,10 +713,330 @@ impl SectionMesh {
             + self.lights.capacity() * std::mem::size_of::<([i32; 3], u32)>()
             + self.sprite_layers.capacity() * std::mem::size_of::<u16>()
     }
+    /// Greedy-merges only native, block-scale, full-texture solid quads. Model quads,
+    /// partial faces, shader-pack source records and looks keep their existing path.
+    fn greedy_solid(&mut self) {
+        if !self.solid_sources.is_empty() || !self.solid_looks.is_empty() {
+            return;
+        }
+        #[derive(Clone, Copy)]
+        struct Candidate {
+            axis: usize,
+            plane: i32,
+            normal: i8,
+            u_axis: usize,
+            v_axis: usize,
+            u0: i32,
+            u1: i32,
+            v0: i32,
+            v1: i32,
+            uv00: [u16; 2],
+            du: [i32; 2],
+            dv: [i32; 2],
+            layer: u16,
+            light: u16,
+            color: u32,
+            tint: u32,
+        }
+
+        let quads = self.solid.len() / 4;
+        if quads < 2 {
+            return;
+        }
+        let had_tints = !self.solid_tints.is_empty();
+        if had_tints && self.solid_tints.len() != quads {
+            self.solid_tints.resize(quads, packed::UNKNOWN_TINT);
+        }
+        let mut candidates = Vec::with_capacity(quads);
+        for quad in 0..quads {
+            let vertices = &self.solid[quad * 4..quad * 4 + 4];
+            let positions: [[i32; 3]; 4] =
+                std::array::from_fn(|i| vertices[i].pos.map(|v| (v * 16.0).round() as i32));
+            let mut constant = None;
+            for axis in 0..3 {
+                let first = positions[0][axis];
+                if positions.iter().all(|p| p[axis] == first) {
+                    constant = Some(axis);
+                    break;
+                }
+            }
+            let Some(axis) = constant else { continue };
+            let mut varying = [0usize; 2];
+            let mut n = 0;
+            for candidate_axis in 0..3 {
+                if candidate_axis != axis {
+                    varying[n] = candidate_axis;
+                    n += 1;
+                }
+            }
+            let u0 = positions.iter().map(|p| p[varying[0]]).min().unwrap();
+            let u1 = positions.iter().map(|p| p[varying[0]]).max().unwrap();
+            let v0 = positions.iter().map(|p| p[varying[1]]).min().unwrap();
+            let v1 = positions.iter().map(|p| p[varying[1]]).max().unwrap();
+            if u1 - u0 != 16 || v1 - v0 != 16 {
+                continue;
+            }
+            if positions.iter().any(|p| {
+                p[varying[0]] != u0 && p[varying[0]] != u1
+                    || p[varying[1]] != v0 && p[varying[1]] != v1
+            }) {
+                continue;
+            }
+
+            let find_uv = |target: [i32; 3]| {
+                vertices
+                    .iter()
+                    .zip(positions)
+                    .find(|(_, p)| *p == target)
+                    .map(|(v, _)| v.uv)
+                    .unwrap_or([0; 2])
+            };
+            let uv00 = find_uv([
+                if varying[0] == 0 {
+                    u0
+                } else if varying[1] == 0 {
+                    v0
+                } else {
+                    positions[0][0]
+                },
+                if varying[0] == 1 {
+                    u0
+                } else if varying[1] == 1 {
+                    v0
+                } else {
+                    positions[0][1]
+                },
+                if varying[0] == 2 {
+                    u0
+                } else if varying[1] == 2 {
+                    v0
+                } else {
+                    positions[0][2]
+                },
+            ]);
+            let uv10 = find_uv([
+                if varying[0] == 0 {
+                    u1
+                } else if varying[1] == 0 {
+                    v0
+                } else {
+                    positions[0][0]
+                },
+                if varying[0] == 1 {
+                    u1
+                } else if varying[1] == 1 {
+                    v0
+                } else {
+                    positions[0][1]
+                },
+                if varying[0] == 2 {
+                    u1
+                } else if varying[1] == 2 {
+                    v0
+                } else {
+                    positions[0][2]
+                },
+            ]);
+            let uv01 = find_uv([
+                if varying[0] == 0 {
+                    u0
+                } else if varying[1] == 0 {
+                    v1
+                } else {
+                    positions[0][0]
+                },
+                if varying[0] == 1 {
+                    u0
+                } else if varying[1] == 1 {
+                    v1
+                } else {
+                    positions[0][1]
+                },
+                if varying[0] == 2 {
+                    u0
+                } else if varying[1] == 2 {
+                    v1
+                } else {
+                    positions[0][2]
+                },
+            ]);
+            let du = [
+                i32::from(uv10[0]) - i32::from(uv00[0]),
+                i32::from(uv10[1]) - i32::from(uv00[1]),
+            ];
+            let dv = [
+                i32::from(uv01[0]) - i32::from(uv00[0]),
+                i32::from(uv01[1]) - i32::from(uv00[1]),
+            ];
+            let full_uv_axis = |d: [i32; 2]| {
+                (d[0].abs() == UV_STEPS as i32 && d[1] == 0)
+                    || (d[1].abs() == UV_STEPS as i32 && d[0] == 0)
+            };
+            if !full_uv_axis(du) || !full_uv_axis(dv) || du[0] * dv[0] + du[1] * dv[1] != 0 {
+                continue;
+            }
+            let first = positions[0];
+            let mut normal = [0i32; 3];
+            normal[axis] = 1;
+            let a = [
+                positions[1][0] - first[0],
+                positions[1][1] - first[1],
+                positions[1][2] - first[2],
+            ];
+            let b = [
+                positions[3][0] - first[0],
+                positions[3][1] - first[1],
+                positions[3][2] - first[2],
+            ];
+            let cross = [
+                a[1] * b[2] - a[2] * b[1],
+                a[2] * b[0] - a[0] * b[2],
+                a[0] * b[1] - a[1] * b[0],
+            ];
+            candidates.push(Candidate {
+                axis,
+                plane: positions[0][axis],
+                normal: if cross[axis] >= 0 { 1 } else { -1 },
+                u_axis: varying[0],
+                v_axis: varying[1],
+                u0,
+                u1,
+                v0,
+                v1,
+                uv00,
+                du,
+                dv,
+                layer: vertices[0].layer,
+                light: vertices[0].light,
+                color: vertices[0].color,
+                tint: self.solid_tints.get(quad).copied().unwrap_or(packed::WHITE),
+            });
+        }
+        if candidates.len() != quads {
+            return;
+        }
+
+        loop {
+            let mut merged = None;
+            'pairs: for i in 0..candidates.len() {
+                for j in i + 1..candidates.len() {
+                    let a = candidates[i];
+                    let b = candidates[j];
+                    if a.axis != b.axis
+                        || a.plane != b.plane
+                        || a.normal != b.normal
+                        || a.u_axis != b.u_axis
+                        || a.v_axis != b.v_axis
+                        || a.layer != b.layer
+                        || a.light != b.light
+                        || a.color != b.color
+                        || a.tint != b.tint
+                        || a.uv00 != b.uv00
+                        || a.du != b.du
+                        || a.dv != b.dv
+                    {
+                        continue;
+                    }
+                    let horizontal = a.u0.max(b.u0) < a.u1.min(b.u1)
+                        && (a.v1 == b.v0 || b.v1 == a.v0)
+                        && a.u0 == b.u0
+                        && a.u1 == b.u1;
+                    let vertical = a.v0.max(b.v0) < a.v1.min(b.v1)
+                        && (a.u1 == b.u0 || b.u1 == a.u0)
+                        && a.v0 == b.v0
+                        && a.v1 == b.v1;
+                    if horizontal || vertical {
+                        merged = Some((i, j));
+                        break 'pairs;
+                    }
+                }
+            }
+            let Some((i, j)) = merged else { break };
+            let a = candidates[i];
+            let b = candidates[j];
+            candidates[i] = Candidate {
+                u0: a.u0.min(b.u0),
+                u1: a.u1.max(b.u1),
+                v0: a.v0.min(b.v0),
+                v1: a.v1.max(b.v1),
+                ..a
+            };
+            candidates.remove(j);
+        }
+
+        if candidates.is_empty() {
+            return;
+        }
+        let mut solid = Vec::with_capacity(candidates.len() * 4);
+        let mut tints = Vec::with_capacity(candidates.len());
+        for c in candidates {
+            let u_blocks = (c.u1 - c.u0) / 16;
+            let v_blocks = (c.v1 - c.v0) / 16;
+            let uv = |base: [u16; 2], du: [i32; 2], dv: [i32; 2]| {
+                let scaled =
+                    |base: u16, d: i32| (i32::from(base) + d).clamp(0, i32::from(u16::MAX)) as u16;
+                [
+                    [scaled(base[0], 0), scaled(base[1], 0)],
+                    [
+                        scaled(base[0], du[0] * u_blocks),
+                        scaled(base[1], du[1] * u_blocks),
+                    ],
+                    [
+                        scaled(base[0], du[0] * u_blocks + dv[0] * v_blocks),
+                        scaled(base[1], du[1] * u_blocks + dv[1] * v_blocks),
+                    ],
+                    [
+                        scaled(base[0], dv[0] * v_blocks),
+                        scaled(base[1], dv[1] * v_blocks),
+                    ],
+                ]
+            };
+            let uv = uv(c.uv00, c.du, c.dv);
+            let cross_sign = match (c.u_axis, c.v_axis) {
+                (0, 1) => 1,
+                (1, 2) => 1,
+                (2, 0) => 1,
+                (1, 0) => -1,
+                (2, 1) => -1,
+                (0, 2) => -1,
+                _ => 1,
+            };
+            let reverse = (cross_sign >= 0) != (c.normal >= 0);
+            let corners = if reverse {
+                [(c.u0, c.v0), (c.u0, c.v1), (c.u1, c.v1), (c.u1, c.v0)]
+            } else {
+                [(c.u0, c.v0), (c.u1, c.v0), (c.u1, c.v1), (c.u0, c.v1)]
+            };
+            let uv = if reverse {
+                [uv[0], uv[3], uv[2], uv[1]]
+            } else {
+                uv
+            };
+            for (corner, uv) in corners.iter().zip(uv) {
+                let mut pos = [0i32; 3];
+                pos[c.axis] = c.plane;
+                pos[c.u_axis] = corner.0;
+                pos[c.v_axis] = corner.1;
+                solid.push(TerrainVertex {
+                    pos: pos.map(|v| v as f32 / 16.0),
+                    uv,
+                    layer: c.layer,
+                    light: c.light,
+                    color: c.color,
+                });
+            }
+            tints.push(c.tint);
+        }
+        self.solid = solid;
+        if had_tints {
+            self.solid_tints = tints;
+        }
+    }
     /// Sorts the solid quads by the side they face, for the renderer to
     /// leave out those facing away from the eye (`sides`).
     /// Then lays them out compactly (`packed`) while the renderer reads that.
     pub fn sort_solid(&mut self) {
+        self.greedy_solid();
         let quads = self.solid.len() / 4;
         if !self.solid_tints.is_empty() {
             self.solid_tints.resize(quads, packed::UNKNOWN_TINT);
