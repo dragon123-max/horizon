@@ -264,11 +264,7 @@ impl ChunkPool {
         unsafe {
             let vertex_bytes = mem::size_of_val(slot.vertices.as_slice());
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(slot.vertex_buffer));
-            gl.buffer_data_size(
-                glow::ARRAY_BUFFER,
-                vertex_bytes as isize,
-                glow::DYNAMIC_DRAW,
-            );
+            gl.buffer_data_size(glow::ARRAY_BUFFER, vertex_bytes as i32, glow::DYNAMIC_DRAW);
             gl.buffer_sub_data(
                 glow::ARRAY_BUFFER,
                 0,
@@ -279,12 +275,109 @@ impl ChunkPool {
             gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(slot.index_buffer));
             gl.buffer_data_size(
                 glow::ELEMENT_ARRAY_BUFFER,
-                index_bytes as isize,
+                index_bytes as i32,
                 glow::DYNAMIC_DRAW,
             );
             gl.buffer_sub_data(
                 glow::ELEMENT_ARRAY_BUFFER,
                 0,
+                bytemuck::cast_slice(slot.indices.as_slice()),
+            );
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug)]
+pub struct MegaChunkSlot {
+    pub vertices: Vec<PackedVertex>,
+    pub indices: Vec<u32>,
+    pub vertex_offset: i32,
+    pub index_offset: i32,
+}
+
+#[derive(Debug)]
+pub struct MegaChunkPool {
+    pub slots: Vec<MegaChunkSlot>,
+    pub free: Vec<usize>,
+    pub mega_vbo: glow::NativeBuffer,
+    pub mega_ebo: glow::NativeBuffer,
+}
+
+impl MegaChunkPool {
+    pub fn new(
+        gl: &glow::Context,
+        capacity: usize,
+        vertices_per_chunk: usize,
+        indices_per_chunk: usize,
+    ) -> Result<Self, String> {
+        let mega_vbo = unsafe { gl.create_buffer().map_err(|e| e.to_string())? };
+        let mega_ebo = unsafe { gl.create_buffer().map_err(|e| e.to_string())? };
+        let vertex_stride = mem::size_of::<PackedVertex>() as i32;
+        let index_stride = mem::size_of::<u32>() as i32;
+
+        unsafe {
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(mega_vbo));
+            gl.buffer_data_size(
+                glow::ARRAY_BUFFER,
+                vertex_stride * vertices_per_chunk as i32 * capacity as i32,
+                glow::DYNAMIC_DRAW,
+            );
+            gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(mega_ebo));
+            gl.buffer_data_size(
+                glow::ELEMENT_ARRAY_BUFFER,
+                index_stride * indices_per_chunk as i32 * capacity as i32,
+                glow::DYNAMIC_DRAW,
+            );
+        }
+
+        let mut slots = Vec::with_capacity(capacity);
+        let mut free = Vec::with_capacity(capacity);
+        for slot in 0..capacity {
+            slots.push(MegaChunkSlot {
+                vertices: Vec::with_capacity(vertices_per_chunk),
+                indices: Vec::with_capacity(indices_per_chunk),
+                vertex_offset: vertex_stride * vertices_per_chunk as i32 * slot as i32,
+                index_offset: index_stride * indices_per_chunk as i32 * slot as i32,
+            });
+            free.push(slot);
+        }
+        Ok(Self {
+            slots,
+            free,
+            mega_vbo,
+            mega_ebo,
+        })
+    }
+
+    pub fn acquire(&mut self) -> Option<usize> {
+        self.free.pop()
+    }
+
+    pub fn release(&mut self, slot: usize) {
+        if let Some(chunk) = self.slots.get_mut(slot) {
+            chunk.vertices.clear();
+            chunk.indices.clear();
+            self.free.push(slot);
+        }
+    }
+
+    pub fn upload(&self, gl: &glow::Context, slot: usize) -> Result<(), String> {
+        let slot = self
+            .slots
+            .get(slot)
+            .ok_or_else(|| "mega chunk slot out of range".to_string())?;
+        unsafe {
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.mega_vbo));
+            gl.buffer_sub_data(
+                glow::ARRAY_BUFFER,
+                slot.vertex_offset,
+                bytemuck::cast_slice(slot.vertices.as_slice()),
+            );
+            gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(self.mega_ebo));
+            gl.buffer_sub_data(
+                glow::ELEMENT_ARRAY_BUFFER,
+                slot.index_offset,
                 bytemuck::cast_slice(slot.indices.as_slice()),
             );
         }

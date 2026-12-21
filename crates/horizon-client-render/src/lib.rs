@@ -14,6 +14,7 @@ pub mod bidi;
 pub mod biome;
 pub mod block_edit;
 pub mod block_entities;
+pub mod binary_greedy;
 pub mod block_entity_anim;
 pub mod block_entity_cem;
 pub mod block_entity_render;
