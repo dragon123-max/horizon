@@ -1,6 +1,6 @@
 //! The client's world data, rendering and screens: chunks, meshing, light, streaming, the renderer,
 //! the HUD, menus and settings. Gameplay (horizon-client) builds on it; nothing here reaches gameplay.
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 pub mod android_gamepad;
 pub mod android_runtime;
 pub mod assets;
@@ -54,6 +54,8 @@ pub mod fog;
 pub mod font;
 pub mod fusion;
 pub mod gfx;
+#[allow(unsafe_code)]
+pub mod gl_backend;
 pub mod graphics;
 pub mod graphics_style;
 pub mod graphics_ui;
