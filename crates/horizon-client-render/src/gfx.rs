@@ -1787,6 +1787,7 @@ pub struct Renderer {
     /// The last frame's world warp (`Frame::world_warp`), for culls made outside its draw.
     world_warp: Option<WorldWarp>,
     msaa: msaa::Msaa,
+    glow_engine: Option<crate::glow_engine::GlowEngine>,
     instance: wgpu::Instance,
     adapter: wgpu::Adapter,
     /// Watched only while HDR is On or Auto, including Auto in SDR; before `surface` and
@@ -3079,6 +3080,20 @@ impl Renderer {
                 )
                 .await?
             }
+        };
+        let glow_engine = if crate::glow_engine::BackendSelection::from_environment().is_glow() {
+            match crate::glow_engine::GlowEngine::from_existing_window(&window) {
+                Ok(engine) => {
+                    log::info!("[Horizon] Active render backend: Glow OpenGL 4.0 Core");
+                    Some(engine)
+                }
+                Err(error) => {
+                    log::warn!("Horizon Glow backend unavailable: {error}");
+                    None
+                }
+            }
+        } else {
+            None
         };
         // A device that is already lost, one `previous` handed over included, makes every
         // resource built below invalid, so building them is work nobody can use (#15464).
@@ -5350,6 +5365,7 @@ impl Renderer {
         Ok(Self {
             world_warp: None,
             msaa,
+            glow_engine,
             display: None,
             reading: display,
             display_fresh: false,
@@ -9140,6 +9156,10 @@ impl Renderer {
     }
     #[horizon_mod_api_macros::replaceable]
     pub fn render(&mut self, frame: &Frame) -> Result<bool> {
+        if let Some(engine) = self.glow_engine.as_mut() {
+            engine.render_frame()?;
+            return Ok(true);
+        }
         self.world_warp = frame.world_warp.filter(WorldWarp::is_valid);
         // A lost device cannot accept uploads either. Leave recovery to the
         // owner instead of submitting atlas patches to the invalid device.

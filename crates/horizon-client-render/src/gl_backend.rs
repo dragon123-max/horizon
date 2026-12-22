@@ -13,6 +13,8 @@ use glutin::display::GetGlDisplay;
 use glutin::prelude::*;
 use glutin::surface::{GlSurface, Surface, SurfaceAttributesBuilder, SwapInterval, WindowSurface};
 use glutin_winit::{DisplayBuilder, GlWindow};
+#[cfg(target_os = "windows")]
+use raw_window_handle::HasDisplayHandle;
 use raw_window_handle::HasWindowHandle;
 use winit::window::Window;
 
@@ -663,13 +665,76 @@ type MultiDrawElementsBaseVertexFn =
 
 pub struct GlBackend {
     pub gl: glow::Context,
-    pub window: Window,
+    pub window: std::sync::Arc<Window>,
     pub surface: Surface<WindowSurface>,
     pub context: glutin::context::PossiblyCurrentContext,
     multi_draw_elements_base_vertex: Option<MultiDrawElementsBaseVertexFn>,
 }
 
 impl GlBackend {
+    #[cfg(target_os = "windows")]
+    pub fn from_existing_window(
+        window: &std::sync::Arc<Window>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        use glutin::display::{Display, DisplayApiPreference};
+
+        let raw_display = window.display_handle()?.as_raw();
+        let raw_window = window.window_handle()?.as_raw();
+        let display =
+            unsafe { Display::new(raw_display, DisplayApiPreference::Wgl(Some(raw_window)))? };
+        let template = ConfigTemplateBuilder::new()
+            .with_alpha_size(8)
+            .with_depth_size(24)
+            .with_api(glutin::config::Api::OPENGL)
+            .compatible_with_native_window(raw_window)
+            .build();
+        let config = display
+            .find_configs(template)?
+            .next()
+            .ok_or("no matching OpenGL configuration")?;
+        let context_attributes = ContextAttributesBuilder::new()
+            .with_context_api(ContextApi::OpenGl(Some(Version::new(4, 0))))
+            .with_profile(GlProfile::Core)
+            .build(Some(raw_window));
+        let not_current = unsafe { display.create_context(&config, &context_attributes)? };
+        let surface_attributes =
+            window.build_surface_attributes(SurfaceAttributesBuilder::<WindowSurface>::new())?;
+        let surface = unsafe { display.create_window_surface(&config, &surface_attributes)? };
+        let context = not_current.make_current(&surface)?;
+        surface.set_swap_interval(&context, SwapInterval::DontWait)?;
+
+        let loader_display = display.clone();
+        let gl = unsafe {
+            glow::Context::from_loader_function_cstr(move |symbol| {
+                loader_display.get_proc_address(symbol)
+            })
+        };
+        let address = display.get_proc_address(
+            CStr::from_bytes_with_nul(b"glMultiDrawElementsBaseVertex\0").expect("C string"),
+        );
+        let multi_draw_elements_base_vertex = if address.is_null() {
+            None
+        } else {
+            Some(unsafe {
+                std::mem::transmute::<*const c_void, MultiDrawElementsBaseVertexFn>(address)
+            })
+        };
+        Ok(Self {
+            gl,
+            window: window.clone(),
+            surface,
+            context,
+            multi_draw_elements_base_vertex,
+        })
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn from_existing_window(
+        _window: &std::sync::Arc<Window>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        Err("GlowEngine existing-window WGL attach is supported only on Windows".into())
+    }
+
     pub fn create(
         event_loop: &impl glutin_winit::GlutinEventLoop,
         window_attributes: winit::window::WindowAttributes,
@@ -727,7 +792,7 @@ impl GlBackend {
         };
         Ok(Self {
             gl,
-            window,
+            window: std::sync::Arc::new(window),
             surface,
             context,
             multi_draw_elements_base_vertex,

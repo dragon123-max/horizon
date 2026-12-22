@@ -6,6 +6,8 @@
 
 #![allow(unsafe_code)]
 
+use std::sync::Arc;
+
 use winit::window::Window;
 
 use crate::binary_greedy::BinaryGreedyWorker;
@@ -95,12 +97,21 @@ pub struct GlowEngine {
 }
 
 impl GlowEngine {
+    pub fn from_existing_window(window: &Arc<Window>) -> Result<Self, String> {
+        let backend = GlBackend::from_existing_window(window).map_err(|error| error.to_string())?;
+        Self::from_backend(backend)
+    }
+
     pub fn create(
         event_loop: &impl glutin_winit::GlutinEventLoop,
         window_attributes: winit::window::WindowAttributes,
     ) -> Result<Self, String> {
         let backend =
             GlBackend::create(event_loop, window_attributes).map_err(|error| error.to_string())?;
+        Self::from_backend(backend)
+    }
+
+    fn from_backend(backend: GlBackend) -> Result<Self, String> {
         let gl = &backend.gl;
         unsafe {
             gl.enable(glow::DEPTH_TEST);
@@ -150,7 +161,7 @@ impl GlowEngine {
         &self.backend
     }
 
-    pub fn frame(&mut self) -> Result<(), String> {
+    pub fn render_frame(&mut self) -> Result<(), String> {
         unsafe {
             self.backend.gl.clear_color(0.0, 0.0, 0.0, 1.0);
             self.backend
@@ -158,6 +169,10 @@ impl GlowEngine {
                 .clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
         }
         self.backend.present().map_err(|error| error.to_string())
+    }
+
+    pub fn frame(&mut self) -> Result<(), String> {
+        self.render_frame()
     }
 
     pub fn window(&self) -> &Window {
