@@ -688,8 +688,7 @@ impl GlBackend {
             .with_api(glutin::config::Api::OPENGL)
             .compatible_with_native_window(raw_window)
             .build();
-        let config = display
-            .find_configs(template)?
+        let config = unsafe { display.find_configs(template)? }
             .next()
             .ok_or("no matching OpenGL configuration")?;
         let context_attributes = ContextAttributesBuilder::new()
