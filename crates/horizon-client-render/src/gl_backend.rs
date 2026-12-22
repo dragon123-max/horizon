@@ -6,13 +6,13 @@ use std::mem;
 
 use glutin::config::ConfigTemplateBuilder;
 use glutin::context::{
-    ContextApi, ContextAttributesBuilder, GlProfile, NotCurrentGlContext, PossiblyCurrentGlContext,
-    Version,
+    ContextApi, ContextAttributesBuilder, GlProfile, NotCurrentGlContext, Version,
 };
 use glutin::display::GetGlDisplay;
 use glutin::prelude::*;
 use glutin::surface::{GlSurface, Surface, SurfaceAttributesBuilder, SwapInterval, WindowSurface};
 use glutin_winit::{DisplayBuilder, GlWindow};
+use glow::HasContext;
 #[cfg(target_os = "windows")]
 use raw_window_handle::HasDisplayHandle;
 use raw_window_handle::HasWindowHandle;
@@ -178,7 +178,7 @@ impl UniformBufferObject {
     pub fn upload(&self, gl: &glow::Context, data: &[u8]) {
         unsafe {
             gl.bind_buffer(glow::UNIFORM_BUFFER, Some(self.name));
-            gl.buffer_data(glow::UNIFORM_BUFFER, data, glow::STREAM_DRAW);
+            gl.buffer_data_u8_slice(glow::UNIFORM_BUFFER, data, glow::STREAM_DRAW);
         }
     }
 
@@ -322,7 +322,7 @@ impl GlBuffer {
     }
 
     pub fn upload(&self, gl: &glow::Context, target: u32, data: &[u8], usage: u32) {
-        unsafe { gl.buffer_data(target, data, usage) };
+        unsafe { gl.buffer_data_u8_slice(target, data, usage) };
     }
 
     pub fn bind(&self, gl: &glow::Context, target: u32) {
@@ -389,7 +389,7 @@ impl GlTexture2D {
                 0,
                 glow::RGBA,
                 glow::UNSIGNED_BYTE,
-                pixels,
+                glow::PixelUnpackData::Slice(pixels),
             );
         }
         Ok(Self { name })
@@ -466,7 +466,7 @@ impl ChunkPool {
             let vertex_bytes = mem::size_of_val(slot.vertices.as_slice());
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(slot.vertex_buffer));
             gl.buffer_data_size(glow::ARRAY_BUFFER, vertex_bytes as i32, glow::DYNAMIC_DRAW);
-            gl.buffer_sub_data(
+            gl.buffer_sub_data_u8_slice(
                 glow::ARRAY_BUFFER,
                 0,
                 bytemuck::cast_slice(slot.vertices.as_slice()),
@@ -479,7 +479,7 @@ impl ChunkPool {
                 index_bytes as i32,
                 glow::DYNAMIC_DRAW,
             );
-            gl.buffer_sub_data(
+            gl.buffer_sub_data_u8_slice(
                 glow::ELEMENT_ARRAY_BUFFER,
                 0,
                 bytemuck::cast_slice(slot.indices.as_slice()),
@@ -570,13 +570,13 @@ impl MegaChunkPool {
             .ok_or_else(|| "mega chunk slot out of range".to_string())?;
         unsafe {
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.mega_vbo));
-            gl.buffer_sub_data(
+            gl.buffer_sub_data_u8_slice(
                 glow::ARRAY_BUFFER,
                 slot.vertex_offset,
                 bytemuck::cast_slice(slot.vertices.as_slice()),
             );
             gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(self.mega_ebo));
-            gl.buffer_sub_data(
+            gl.buffer_sub_data_u8_slice(
                 glow::ELEMENT_ARRAY_BUFFER,
                 slot.index_offset,
                 bytemuck::cast_slice(slot.indices.as_slice()),
@@ -637,7 +637,7 @@ impl ChunkOriginBuffer {
         let name = unsafe { gl.create_buffer().map_err(|e| e.to_string())? };
         unsafe {
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(name));
-            gl.buffer_data(
+            gl.buffer_data_u8_slice(
                 glow::ARRAY_BUFFER,
                 bytemuck::cast_slice(origins),
                 glow::STATIC_DRAW,
@@ -736,7 +736,7 @@ impl GlBackend {
     }
 
     pub fn create(
-        event_loop: &impl glutin_winit::GlutinEventLoop,
+        event_loop: &winit::event_loop::ActiveEventLoop,
         window_attributes: winit::window::WindowAttributes,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let template = ConfigTemplateBuilder::new()

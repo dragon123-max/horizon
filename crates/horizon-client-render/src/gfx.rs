@@ -1787,6 +1787,7 @@ pub struct Renderer {
     /// The last frame's world warp (`Frame::world_warp`), for culls made outside its draw.
     world_warp: Option<WorldWarp>,
     msaa: msaa::Msaa,
+    #[cfg(target_os = "windows")]
     glow_engine: Option<crate::glow_engine::GlowEngine>,
     instance: wgpu::Instance,
     adapter: wgpu::Adapter,
@@ -3081,6 +3082,7 @@ impl Renderer {
                 .await?
             }
         };
+        #[cfg(target_os = "windows")]
         let glow_engine = if crate::glow_engine::BackendSelection::from_environment().is_glow() {
             match crate::glow_engine::GlowEngine::from_existing_window(&window) {
                 Ok(engine) => {
@@ -5365,6 +5367,7 @@ impl Renderer {
         Ok(Self {
             world_warp: None,
             msaa,
+            #[cfg(target_os = "windows")]
             glow_engine,
             display: None,
             reading: display,
@@ -9156,6 +9159,7 @@ impl Renderer {
     }
     #[horizon_mod_api_macros::replaceable]
     pub fn render(&mut self, frame: &Frame) -> Result<bool> {
+        #[cfg(target_os = "windows")]
         if let Some(engine) = self.glow_engine.as_mut() {
             engine.render_frame()?;
             return Ok(true);

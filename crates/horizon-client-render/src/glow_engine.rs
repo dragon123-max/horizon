@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 
+use glow::HasContext;
 use winit::window::Window;
 
 use crate::binary_greedy::BinaryGreedyWorker;
@@ -103,7 +104,7 @@ impl GlowEngine {
     }
 
     pub fn create(
-        event_loop: &impl glutin_winit::GlutinEventLoop,
+        event_loop: &winit::event_loop::ActiveEventLoop,
         window_attributes: winit::window::WindowAttributes,
     ) -> Result<Self, String> {
         let backend =
@@ -142,7 +143,7 @@ impl GlowEngine {
         let mega_chunks =
             MegaChunkPool::new(gl, 64, 65_536, 98_304).map_err(|error| error.to_string())?;
         let textures =
-            TextureArray::new(gl, 16, 16, 4096, glow::RGBA8).map_err(|error| error.to_string())?;
+            TextureArray::new(gl, 16, 16, 4096, glow::RGBA8 as i32).map_err(|error| error.to_string())?;
         let ubo = UniformBufferObject::new(gl).map_err(|error| error.to_string())?;
         let meshing = BinaryGreedyWorker::spawn().map_err(|error| error.to_string())?;
         Ok(Self {
