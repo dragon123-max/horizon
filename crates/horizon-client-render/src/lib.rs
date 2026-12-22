@@ -57,6 +57,7 @@ pub mod fusion;
 pub mod gfx;
 #[allow(unsafe_code)]
 pub mod gl_backend;
+pub mod glow_engine;
 pub mod graphics;
 pub mod graphics_style;
 pub mod graphics_ui;

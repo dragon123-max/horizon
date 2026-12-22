@@ -5,6 +5,7 @@
 extern crate self as horizon_client;
 pub use horizon_client_lib::carrier_store;
 pub use horizon_client_lib::*;
+pub use horizon_client_render::glow_engine::{BackendSelection, GlowEngine};
 #[doc(hidden)]
 pub mod entry;
 
