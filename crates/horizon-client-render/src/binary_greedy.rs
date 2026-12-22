@@ -6,6 +6,8 @@
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::thread;
 
+use crate::gl_backend::BakedVertexLight;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rect {
     pub x: u32,
@@ -50,6 +52,24 @@ pub fn greedy_rectangles(mask: u64) -> Vec<Rect> {
         });
     }
     result
+}
+
+pub fn baked_rectangle_light(
+    side1_opaque: bool,
+    side2_opaque: bool,
+    corner_opaque: bool,
+    sky: u32,
+    torch: u32,
+) -> BakedVertexLight {
+    let occluded = u32::from(side1_opaque) + u32::from(side2_opaque);
+    let ao = if occluded == 2 {
+        0
+    } else if occluded == 1 || corner_opaque {
+        1
+    } else {
+        3
+    };
+    BakedVertexLight::new(sky, torch, ao)
 }
 
 struct Job {
@@ -124,5 +144,14 @@ mod tests {
                 height: 2,
             }]
         );
+    }
+
+    #[test]
+    fn bakes_corner_ao_without_overlighting() {
+        let enclosed = baked_rectangle_light(true, true, true, 15, 15);
+        assert_eq!(enclosed.ao, 0);
+
+        let open = baked_rectangle_light(false, false, false, 15, 15);
+        assert_eq!(open.ao, 3);
     }
 }

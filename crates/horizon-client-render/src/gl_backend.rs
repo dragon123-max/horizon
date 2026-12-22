@@ -1,6 +1,7 @@
 #![allow(unsafe_code)]
 
 use std::ffi::CStr;
+use std::ffi::c_void;
 use std::mem;
 
 use glutin::config::ConfigTemplateBuilder;
@@ -44,6 +45,204 @@ impl PackedVertex {
         Self {
             data: [word0, word1],
         }
+    }
+
+    pub fn with_baked_light(
+        local_x: u32,
+        local_y: u32,
+        local_z: u32,
+        face: u32,
+        uv: (u32, u32),
+        texture_index: u32,
+        baked: BakedVertexLight,
+    ) -> Self {
+        Self::new(
+            local_x,
+            local_y,
+            local_z,
+            face,
+            uv,
+            texture_index,
+            baked.pack(),
+        )
+    }
+}
+
+pub fn configure_packed_vertex_attributes(
+    gl: &glow::Context,
+    vertex_buffer: glow::NativeBuffer,
+    word0_location: u32,
+    word1_location: u32,
+) {
+    unsafe {
+        gl.bind_buffer(glow::ARRAY_BUFFER, Some(vertex_buffer));
+        gl.enable_vertex_attrib_array(word0_location);
+        gl.enable_vertex_attrib_array(word1_location);
+        gl.vertex_attrib_pointer_i32(
+            word0_location,
+            1,
+            glow::UNSIGNED_INT,
+            mem::size_of::<PackedVertex>() as i32,
+            0,
+        );
+        gl.vertex_attrib_pointer_i32(
+            word1_location,
+            1,
+            glow::UNSIGNED_INT,
+            mem::size_of::<PackedVertex>() as i32,
+            mem::size_of::<u32>() as i32,
+        );
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BakedVertexLight {
+    pub sky: u32,
+    pub torch: u32,
+    pub ao: u32,
+}
+
+impl BakedVertexLight {
+    pub fn new(sky: u32, torch: u32, ao: u32) -> Self {
+        Self {
+            sky: sky & 0xf,
+            torch: torch & 0xf,
+            ao: ao & 0x3,
+        }
+    }
+
+    pub fn pack(self) -> u32 {
+        ((self.sky >> 1) & 0x7) | (((self.torch >> 1) & 0x7) << 3) | ((self.ao & 0x3) << 6)
+    }
+
+    pub fn unpack(packed: u32) -> Self {
+        Self::new(
+            (packed & 0x7) << 1,
+            ((packed >> 3) & 0x7) << 1,
+            (packed >> 6) & 0x3,
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PaletteEntry {
+    pub texture_index: u16,
+    pub material_flags: u16,
+    pub light_bias: u8,
+}
+
+/// Small CPU palette suitable for state-to-render-data lookup.
+/// Entries are POD so a hot palette scan remains cache friendly.
+#[derive(Debug, Clone)]
+pub struct PaletteTable {
+    pub entries: Vec<PaletteEntry>,
+}
+
+impl PaletteTable {
+    pub fn new(capacity: usize) -> Self {
+        Self {
+            entries: vec![PaletteEntry::default(); capacity],
+        }
+    }
+
+    pub fn get(&self, block_state: usize) -> PaletteEntry {
+        self.entries.get(block_state).copied().unwrap_or_default()
+    }
+
+    pub fn set(&mut self, block_state: usize, entry: PaletteEntry) {
+        if let Some(slot) = self.entries.get_mut(block_state) {
+            *slot = entry;
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct CameraUBO {
+    pub view_projection: [[f32; 4]; 4],
+    pub environment: [f32; 4],
+}
+
+#[derive(Debug)]
+pub struct UniformBufferObject {
+    pub name: glow::NativeBuffer,
+}
+
+impl UniformBufferObject {
+    pub fn new(gl: &glow::Context) -> Result<Self, String> {
+        let name = unsafe { gl.create_buffer().map_err(|e| e.to_string())? };
+        Ok(Self { name })
+    }
+
+    pub fn upload(&self, gl: &glow::Context, data: &[u8]) {
+        unsafe {
+            gl.bind_buffer(glow::UNIFORM_BUFFER, Some(self.name));
+            gl.buffer_data(glow::UNIFORM_BUFFER, data, glow::STREAM_DRAW);
+        }
+    }
+
+    pub fn bind_base(&self, gl: &glow::Context, binding: u32) {
+        unsafe { gl.bind_buffer_base(glow::UNIFORM_BUFFER, binding, Some(self.name)) };
+    }
+
+    pub fn delete(&self, gl: &glow::Context) {
+        unsafe { gl.delete_buffer(self.name) };
+    }
+}
+
+#[derive(Debug)]
+pub struct TextureArray {
+    pub name: glow::NativeTexture,
+}
+
+impl TextureArray {
+    pub fn new(
+        gl: &glow::Context,
+        width: i32,
+        height: i32,
+        layers: i32,
+        internal_format: i32,
+    ) -> Result<Self, String> {
+        let name = unsafe { gl.create_texture().map_err(|e| e.to_string())? };
+        unsafe {
+            gl.bind_texture(glow::TEXTURE_2D_ARRAY, Some(name));
+            gl.tex_parameter_i32(
+                glow::TEXTURE_2D_ARRAY,
+                glow::TEXTURE_MIN_FILTER,
+                glow::NEAREST as i32,
+            );
+            gl.tex_parameter_i32(
+                glow::TEXTURE_2D_ARRAY,
+                glow::TEXTURE_MAG_FILTER,
+                glow::NEAREST as i32,
+            );
+            gl.tex_parameter_i32(
+                glow::TEXTURE_2D_ARRAY,
+                glow::TEXTURE_WRAP_S,
+                glow::REPEAT as i32,
+            );
+            gl.tex_parameter_i32(
+                glow::TEXTURE_2D_ARRAY,
+                glow::TEXTURE_WRAP_T,
+                glow::REPEAT as i32,
+            );
+            gl.tex_image_3d(
+                glow::TEXTURE_2D_ARRAY,
+                0,
+                internal_format,
+                width,
+                height,
+                layers,
+                0,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                glow::PixelUnpackData::Slice(None),
+            );
+        }
+        Ok(Self { name })
+    }
+
+    pub fn delete(&self, gl: &glow::Context) {
+        unsafe { gl.delete_texture(self.name) };
     }
 }
 
@@ -385,11 +584,89 @@ impl MegaChunkPool {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct ChunkAabb {
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+}
+
+#[derive(Debug, Clone)]
+pub struct FrustumPlanes {
+    pub planes: [[f32; 4]; 6],
+}
+
+impl FrustumPlanes {
+    pub fn intersects(&self, bounds: ChunkAabb) -> bool {
+        for plane in self.planes {
+            let px = if plane[0] >= 0.0 {
+                bounds.max[0]
+            } else {
+                bounds.min[0]
+            };
+            let py = if plane[1] >= 0.0 {
+                bounds.max[1]
+            } else {
+                bounds.min[1]
+            };
+            let pz = if plane[2] >= 0.0 {
+                bounds.max[2]
+            } else {
+                bounds.min[2]
+            };
+            if plane[0] * px + plane[1] * py + plane[2] * pz + plane[3] < 0.0 {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+pub fn cave_enclosed(opaque_neighbors: &[bool; 26]) -> bool {
+    opaque_neighbors.iter().all(|opaque| *opaque)
+}
+
+#[derive(Debug)]
+pub struct ChunkOriginBuffer {
+    pub name: glow::NativeBuffer,
+}
+
+impl ChunkOriginBuffer {
+    pub fn new(gl: &glow::Context, origins: &[[i32; 3]]) -> Result<Self, String> {
+        let name = unsafe { gl.create_buffer().map_err(|e| e.to_string())? };
+        unsafe {
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(name));
+            gl.buffer_data(
+                glow::ARRAY_BUFFER,
+                bytemuck::cast_slice(origins),
+                glow::STATIC_DRAW,
+            );
+        }
+        Ok(Self { name })
+    }
+
+    pub fn bind_at(&self, gl: &glow::Context, location: u32) {
+        unsafe {
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.name));
+            gl.enable_vertex_attrib_array(location);
+            gl.vertex_attrib_pointer_i32(location, 3, glow::INT, 12, 0);
+            gl.vertex_attrib_divisor(location, 1);
+        }
+    }
+
+    pub fn delete(&self, gl: &glow::Context) {
+        unsafe { gl.delete_buffer(self.name) };
+    }
+}
+
+type MultiDrawElementsBaseVertexFn =
+    unsafe extern "system" fn(u32, *const i32, u32, *const *const c_void, i32, *const i32);
+
 pub struct GlBackend {
     pub gl: glow::Context,
     pub window: Window,
     pub surface: Surface<WindowSurface>,
     pub context: glutin::context::PossiblyCurrentContext,
+    multi_draw_elements_base_vertex: Option<MultiDrawElementsBaseVertexFn>,
 }
 
 impl GlBackend {
@@ -438,12 +715,47 @@ impl GlBackend {
                 loader_display.get_proc_address(symbol)
             })
         };
+        let address = display.get_proc_address(
+            CStr::from_bytes_with_nul(b"glMultiDrawElementsBaseVertex\0").expect("C string"),
+        );
+        let multi_draw_elements_base_vertex = if address.is_null() {
+            None
+        } else {
+            Some(unsafe {
+                std::mem::transmute::<*const c_void, MultiDrawElementsBaseVertexFn>(address)
+            })
+        };
         Ok(Self {
             gl,
             window,
             surface,
             context,
+            multi_draw_elements_base_vertex,
         })
+    }
+
+    pub unsafe fn multi_draw_elements_base_vertex(
+        &self,
+        counts: &[i32],
+        indices: &[*const c_void],
+        base_vertices: &[i32],
+    ) -> bool {
+        let Some(draw) = self.multi_draw_elements_base_vertex else {
+            return false;
+        };
+        if counts.len() != indices.len() || counts.len() != base_vertices.len() || counts.is_empty()
+        {
+            return false;
+        }
+        draw(
+            glow::TRIANGLES,
+            counts.as_ptr(),
+            glow::UNSIGNED_INT,
+            indices.as_ptr(),
+            counts.len() as i32,
+            base_vertices.as_ptr(),
+        );
+        true
     }
 
     pub fn info(&self) -> (String, String) {
