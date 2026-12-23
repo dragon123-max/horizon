@@ -113,6 +113,9 @@ impl GlowEngine {
     }
 
     fn from_backend(backend: GlBackend) -> Result<Self, String> {
+        backend
+            .make_current()
+            .map_err(|error| format!("make OpenGL context current: {error}"))?;
         let gl = &backend.gl;
         unsafe {
             gl.enable(glow::DEPTH_TEST);
@@ -142,8 +145,8 @@ impl GlowEngine {
         };
         let mega_chunks =
             MegaChunkPool::new(gl, 64, 65_536, 98_304).map_err(|error| error.to_string())?;
-        let textures =
-            TextureArray::new(gl, 16, 16, 4096, glow::RGBA8 as i32).map_err(|error| error.to_string())?;
+        let textures = TextureArray::new(gl, 16, 16, 4096, glow::RGBA8 as i32)
+            .map_err(|error| error.to_string())?;
         let ubo = UniformBufferObject::new(gl).map_err(|error| error.to_string())?;
         let meshing = BinaryGreedyWorker::spawn().map_err(|error| error.to_string())?;
         Ok(Self {
@@ -163,6 +166,9 @@ impl GlowEngine {
     }
 
     pub fn render_frame(&mut self) -> Result<(), String> {
+        self.backend
+            .make_current()
+            .map_err(|error| format!("make OpenGL context current: {error}"))?;
         unsafe {
             self.backend.gl.clear_color(0.0, 0.0, 0.0, 1.0);
             self.backend

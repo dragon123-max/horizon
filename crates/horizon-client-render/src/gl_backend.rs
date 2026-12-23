@@ -4,15 +4,16 @@ use std::ffi::CStr;
 use std::ffi::c_void;
 use std::mem;
 
+use glow::HasContext;
 use glutin::config::ConfigTemplateBuilder;
 use glutin::context::{
-    ContextApi, ContextAttributesBuilder, GlProfile, NotCurrentGlContext, Version,
+    ContextApi, ContextAttributesBuilder, GlProfile, NotCurrentGlContext, PossiblyCurrentGlContext,
+    Version,
 };
 use glutin::display::GetGlDisplay;
 use glutin::prelude::*;
 use glutin::surface::{GlSurface, Surface, SurfaceAttributesBuilder, SwapInterval, WindowSurface};
 use glutin_winit::{DisplayBuilder, GlWindow};
-use glow::HasContext;
 #[cfg(target_os = "windows")]
 use raw_window_handle::HasDisplayHandle;
 use raw_window_handle::HasWindowHandle;
@@ -671,7 +672,13 @@ pub struct GlBackend {
     multi_draw_elements_base_vertex: Option<MultiDrawElementsBaseVertexFn>,
 }
 
+unsafe impl Send for GlBackend {}
+
 impl GlBackend {
+    pub fn make_current(&self) -> Result<(), glutin::error::Error> {
+        self.context.make_current(&self.surface)
+    }
+
     #[cfg(target_os = "windows")]
     pub fn from_existing_window(
         window: &std::sync::Arc<Window>,
